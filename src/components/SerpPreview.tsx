@@ -3,6 +3,8 @@
 import React, { useState } from 'react'
 import { useDashboardT } from '../hooks/useSeoLocale.js'
 import { withSeoErrorBoundary } from './withSeoErrorBoundary.js'
+import { resolveThresholds } from '../helpers/thresholds.js'
+import type { SeoThresholds } from '../types.js'
 
 // ---------------------------------------------------------------------------
 // Props
@@ -13,6 +15,8 @@ export interface SerpPreviewProps {
   slug?: string
   hostname?: string
   favicon?: string
+  /** Length limits of the counters (defaults of the analyzer otherwise). */
+  thresholds?: SeoThresholds
 }
 
 // ---------------------------------------------------------------------------
@@ -89,8 +93,10 @@ function SerpPreviewInner({
   slug,
   hostname,
   favicon,
+  thresholds,
 }: SerpPreviewProps) {
   const t = useDashboardT()
+  const limits = resolveThresholds(thresholds)
   const [open, setOpen] = useState(false)
   const [device, setDevice] = useState<DeviceMode>('desktop')
 
@@ -386,10 +392,10 @@ function SerpPreviewInner({
                 style={{
                   fontWeight: 700,
                   fontVariantNumeric: 'tabular-nums',
-                  color: charCountColor(title.length, 30, 60),
+                  color: charCountColor(title.length, limits.titleLengthMin, limits.titleLengthMax),
                 }}
               >
-                {title.length} / 60 {t.common.characters}
+                {title.length} / {limits.titleLengthMax} {t.common.characters}
               </span>
             </div>
 
@@ -407,10 +413,10 @@ function SerpPreviewInner({
                 style={{
                   fontWeight: 700,
                   fontVariantNumeric: 'tabular-nums',
-                  color: charCountColor(desc.length, 120, 160),
+                  color: charCountColor(desc.length, limits.metaDescLengthMin, limits.metaDescLengthMax),
                 }}
               >
-                {desc.length} / 160 {t.common.characters}
+                {desc.length} / {limits.metaDescLengthMax} {t.common.characters}
               </span>
             </div>
 

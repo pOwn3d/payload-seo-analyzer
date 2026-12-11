@@ -25,7 +25,7 @@ import type { SeoConfig } from '../types.js'
 /**
  * Cache key bases for the three rendered documents, scoped by the collections the
  * handler was built with — never by anything the caller sends. Cleared by the same
- * afterChange invalidation as the other caches (see CACHE_BASES in hooks/trackSeoScore.ts).
+ * afterChange invalidation as the other caches (see CACHE_BASES in helpers/contentCaches.ts).
  */
 export const SITEMAP_NEWS_CACHE_BASE = 'sitemap-news'
 export const SITEMAP_IMAGES_CACHE_BASE = 'sitemap-images'

@@ -4,6 +4,7 @@
 import type { SeoCheck, SeoInput, AnalysisContext } from '../types.js'
 import { ALT_TEXT_MIN_RATIO, ALT_TEXT_MIN_LENGTH } from '../constants.js'
 import { getTranslations } from '../i18n.js'
+import { containsKeyword } from '../helpers.js'
 
 // ---------------------------------------------------------------------------
 // Image metadata extraction helpers
@@ -114,20 +115,22 @@ export function checkImages(_input: SeoInput, ctx: AnalysisContext): SeoCheck[] 
   const checks: SeoCheck[] = []
   const r = getTranslations(ctx.locale).rules.images
   const { imageStats, normalizedKeyword, isPost, pageType } = ctx
+  // An image known only by its id may well have an alt text: it is not judged.
+  const judged = imageStats.total - (imageStats.unpopulated ?? 0)
 
   // Legal, contact and form pages don't need images — auto-pass
   if (pageType === 'legal' || pageType === 'contact' || pageType === 'form') {
-    if (imageStats.total > 0) {
+    if (judged > 0) {
       // Still check alt text if images exist
-      const altRate = imageStats.withAlt / imageStats.total
-      const missing = imageStats.total - imageStats.withAlt
+      const altRate = imageStats.withAlt / judged
+      const missing = judged - imageStats.withAlt
       checks.push({
         id: 'images-alt',
         label: r.altLabel,
         status: altRate === 1 ? 'pass' : 'warning',
         message: altRate === 1
-          ? r.altAllPass(imageStats.total)
-          : r.altSomeFail(missing, imageStats.total),
+          ? r.altAllPass(judged)
+          : r.altSomeFail(missing, judged),
         category: 'important',
         weight: 2,
         group: 'images',
@@ -146,9 +149,9 @@ export function checkImages(_input: SeoInput, ctx: AnalysisContext): SeoCheck[] 
   }
 
   // 26. Alt text on all images (>= 80%)
-  if (imageStats.total > 0) {
-    const altRate = imageStats.withAlt / imageStats.total
-    const missing = imageStats.total - imageStats.withAlt
+  if (judged > 0) {
+    const altRate = imageStats.withAlt / judged
+    const missing = judged - imageStats.withAlt
 
     if (altRate >= ALT_TEXT_MIN_RATIO) {
       checks.push({
@@ -157,8 +160,8 @@ export function checkImages(_input: SeoInput, ctx: AnalysisContext): SeoCheck[] 
         status: altRate === 1 ? 'pass' : 'warning',
         message:
           altRate === 1
-            ? r.altAllPass(imageStats.total)
-            : r.altSomeFail(missing, imageStats.total),
+            ? r.altAllPass(judged)
+            : r.altSomeFail(missing, judged),
         category: 'important',
         weight: 2,
         group: 'images',
@@ -168,7 +171,7 @@ export function checkImages(_input: SeoInput, ctx: AnalysisContext): SeoCheck[] 
         id: 'images-alt',
         label: r.altLabel,
         status: 'fail',
-        message: r.altMostFail(missing, imageStats.total),
+        message: r.altMostFail(missing, judged),
         category: 'important',
         weight: 2,
         group: 'images',
@@ -182,10 +185,10 @@ export function checkImages(_input: SeoInput, ctx: AnalysisContext): SeoCheck[] 
     const kwInAlt = imageStats.altTexts.some((alt) => {
       const altNorm = alt.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
       // Exact keyword match (accent-insensitive)
-      if (altNorm.includes(kwNorm)) return true
+      if (containsKeyword(kwNorm, altNorm)) return true
       // Word-level: any significant keyword word (>3 chars) in alt
       const kwWords = kwNorm.split(/\s+/).filter((w) => w.length > 3)
-      if (kwWords.length > 0 && kwWords.some((w) => altNorm.includes(w))) return true
+      if (kwWords.length > 0 && kwWords.some((w) => containsKeyword(w, altNorm))) return true
       // Descriptive alt (>ALT_TEXT_MIN_LENGTH chars) is acceptable
       return alt.trim().length >= ALT_TEXT_MIN_LENGTH
     })

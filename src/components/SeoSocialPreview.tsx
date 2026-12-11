@@ -2,11 +2,15 @@
 
 import React, { useState, useId } from 'react'
 import { useDashboardT } from '../hooks/useSeoLocale.js'
+import { resolveThresholds } from '../helpers/thresholds.js'
+import type { SeoThresholds } from '../types.js'
 
 // ---------------------------------------------------------------------------
 // Props
 // ---------------------------------------------------------------------------
 export interface SeoSocialPreviewProps {
+  /** Length limits of the counters (defaults of the analyzer otherwise). */
+  thresholds?: SeoThresholds
   metaTitle?: string
   metaDescription?: string
   imageUrl?: string
@@ -50,6 +54,7 @@ export function SeoSocialPreview({
   metaDescription,
   imageUrl,
   hostname,
+  thresholds,
 }: SeoSocialPreviewProps) {
   const t = useDashboardT()
   const [open, setOpen] = useState(false)
@@ -61,6 +66,7 @@ export function SeoSocialPreview({
   const title = metaTitle || ''
   const desc = metaDescription || ''
   const host = hostname || 'example.com'
+  const limits = resolveThresholds(thresholds)
 
   // Truncated values for preview display
   const fbTitle = title || t.socialPreview.pageTitlePlaceholder
@@ -227,7 +233,7 @@ export function SeoSocialPreview({
               </div>
 
               {/* Character counters */}
-              <CharCounters titleLen={title.length} descLen={desc.length} titleLabel={t.socialPreview.previewTitle} descLabel={t.socialPreview.previewDescription} charsLabel={t.common.characters} />
+              <CharCounters limits={limits} titleLen={title.length} descLen={desc.length} titleLabel={t.socialPreview.previewTitle} descLabel={t.socialPreview.previewDescription} charsLabel={t.common.characters} />
             </div>
           )}
 
@@ -287,7 +293,7 @@ export function SeoSocialPreview({
               </div>
 
               {/* Character counters */}
-              <CharCounters titleLen={title.length} descLen={desc.length} titleLabel={t.socialPreview.previewTitle} descLabel={t.socialPreview.previewDescription} charsLabel={t.common.characters} />
+              <CharCounters limits={limits} titleLen={title.length} descLen={desc.length} titleLabel={t.socialPreview.previewTitle} descLabel={t.socialPreview.previewDescription} charsLabel={t.common.characters} />
             </div>
           )}
         </div>
@@ -383,7 +389,7 @@ function ImagePlaceholder({
   )
 }
 
-function CharCounters({ titleLen, descLen, titleLabel, descLabel, charsLabel }: { titleLen: number; descLen: number; titleLabel: string; descLabel: string; charsLabel: string }) {
+function CharCounters({ limits, titleLen, descLen, titleLabel, descLabel, charsLabel }: { limits: ReturnType<typeof resolveThresholds>; titleLen: number; descLen: number; titleLabel: string; descLabel: string; charsLabel: string }) {
   return (
     <div
       style={{
@@ -400,10 +406,10 @@ function CharCounters({ titleLen, descLen, titleLabel, descLabel, charsLabel }: 
           style={{
             fontWeight: 700,
             fontVariantNumeric: 'tabular-nums',
-            color: charCountColor(titleLen, 30, 60),
+            color: charCountColor(titleLen, limits.titleLengthMin, limits.titleLengthMax),
           }}
         >
-          {titleLen} / 60 {charsLabel}
+          {titleLen} / {limits.titleLengthMax} {charsLabel}
         </span>
       </div>
       <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11 }}>
@@ -412,10 +418,10 @@ function CharCounters({ titleLen, descLen, titleLabel, descLabel, charsLabel }: 
           style={{
             fontWeight: 700,
             fontVariantNumeric: 'tabular-nums',
-            color: charCountColor(descLen, 120, 160),
+            color: charCountColor(descLen, limits.metaDescLengthMin, limits.metaDescLengthMax),
           }}
         >
-          {descLen} / 160 {charsLabel}
+          {descLen} / {limits.metaDescLengthMax} {charsLabel}
         </span>
       </div>
     </div>

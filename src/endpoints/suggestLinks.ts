@@ -41,7 +41,7 @@ interface IndexEntry {
   slugParts: string[]
 }
 
-/** Cache base — must stay in sync with CACHE_BASES in hooks/trackSeoScore.ts. */
+/** Cache base — must stay in sync with CACHE_BASES in helpers/contentCaches.ts. */
 export const SUGGEST_LINKS_CACHE_BASE = 'suggest-links-index'
 
 export function createSuggestLinksHandler(collections: string[], globals: string[] = []): PayloadHandler {

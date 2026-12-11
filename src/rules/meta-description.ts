@@ -3,7 +3,8 @@
  */
 import type { SeoCheck, SeoInput, AnalysisContext } from '../types.js'
 import { normalizeForComparison, keywordMatchesText } from '../helpers.js'
-import { META_DESC_LENGTH_MIN, META_DESC_LENGTH_MAX, getActionVerbs } from '../constants.js'
+import { getActionVerbs } from '../constants.js'
+import { resolveThresholds } from '../helpers/thresholds.js'
 import { getTranslations } from '../i18n.js'
 
 export function checkMetaDescription(input: SeoInput, ctx: AnalysisContext): SeoCheck[] {
@@ -12,6 +13,7 @@ export function checkMetaDescription(input: SeoInput, ctx: AnalysisContext): Seo
   const desc = input.metaDescription || ''
   const descLen = desc.length
   const kw = ctx.normalizedKeyword
+  const { metaDescLengthMin: min, metaDescLengthMax: max } = resolveThresholds(ctx.config.thresholds, ctx.locale)
 
   // 6. Meta description present
   if (!desc) {
@@ -23,33 +25,33 @@ export function checkMetaDescription(input: SeoInput, ctx: AnalysisContext): Seo
       category: 'critical',
       weight: 3,
       group: 'meta-description',
-      tip: r.missingTip,
+      tip: r.missingTip(min, max),
     })
     return checks
   }
 
-  // 7. Length META_DESC_LENGTH_MIN-META_DESC_LENGTH_MAX characters
-  if (descLen < META_DESC_LENGTH_MIN) {
+  // 7. Length within the description thresholds
+  if (descLen < min) {
     checks.push({
       id: 'meta-desc-length',
       label: r.lengthLabel,
       status: 'warning',
-      message: r.lengthShort(descLen),
+      message: r.lengthShort(descLen, min, max),
       category: 'critical',
       weight: 3,
       group: 'meta-description',
       tip: r.lengthShortTip,
     })
-  } else if (descLen > META_DESC_LENGTH_MAX) {
+  } else if (descLen > max) {
     checks.push({
       id: 'meta-desc-length',
       label: r.lengthLabel,
       status: 'warning',
-      message: r.lengthLong(descLen),
+      message: r.lengthLong(descLen, max),
       category: 'critical',
       weight: 3,
       group: 'meta-description',
-      tip: r.lengthLongTip,
+      tip: r.lengthLongTip(max),
     })
   } else {
     checks.push({

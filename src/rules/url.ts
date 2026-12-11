@@ -2,8 +2,9 @@
  * SEO Rules — URL/Slug checks (weight: 2, category: important)
  */
 import type { SeoCheck, SeoInput, AnalysisContext } from '../types.js'
-import { slugifyKeyword, isStopWordInCompoundExpression } from '../helpers.js'
-import { SLUG_MAX_LENGTH, getUtilitySlugs, getStopWords, getStopWordCompounds } from '../constants.js'
+import { slugifyKeyword, isStopWordInCompoundExpression, containsKeyword } from '../helpers.js'
+import { resolveThresholds } from '../helpers/thresholds.js'
+import { getUtilitySlugs, getStopWords, getStopWordCompounds } from '../constants.js'
 import { getTranslations } from '../i18n.js'
 
 export function checkUrl(input: SeoInput, ctx: AnalysisContext): SeoCheck[] {
@@ -42,13 +43,14 @@ export function checkUrl(input: SeoInput, ctx: AnalysisContext): SeoCheck[] {
     return checks
   }
 
-  // 11. Length <= SLUG_MAX_LENGTH characters
-  if (slug.length > SLUG_MAX_LENGTH) {
+  // 11. Length within the slug threshold
+  const { slugMaxLength } = resolveThresholds(ctx.config.thresholds, ctx.locale)
+  if (slug.length > slugMaxLength) {
     checks.push({
       id: 'slug-length',
       label: r.lengthLabel,
       status: 'warning',
-      message: r.lengthFail(slug.length),
+      message: r.lengthFail(slug.length, slugMaxLength),
       category: 'important',
       weight: 2,
       group: 'url',
@@ -98,10 +100,12 @@ export function checkUrl(input: SeoInput, ctx: AnalysisContext): SeoCheck[] {
     const kwSlugified = slugifyKeyword(input.focusKeyword || kw)
     const slugLower = slug.toLowerCase()
     // Check if slug contains the slugified keyword (or individual significant words)
+    const significantWords = kwSlugified.split('-').filter((w) => w.length > 3)
     const slugContainsKw =
-      slugLower.includes(kwSlugified) ||
-      // Fallback: check if all significant keyword words (>3 chars) appear in slug
-      kwSlugified.split('-').filter((w) => w.length > 3).every((w) => slugLower.includes(w))
+      containsKeyword(kwSlugified, slugLower) ||
+      // Fallback: check if all significant keyword words (>3 chars) appear in slug.
+      // A keyword with none of them has no fallback (`every` on nothing is true).
+      (significantWords.length > 0 && significantWords.every((w) => containsKeyword(w, slugLower)))
     checks.push({
       id: 'slug-keyword',
       label: r.keywordLabel,

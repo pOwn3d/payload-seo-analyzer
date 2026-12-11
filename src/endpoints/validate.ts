@@ -112,7 +112,7 @@ export function buildSeoInputFromDoc(
     heroLinks: hero.links || undefined,
     heroMedia: hero.media || undefined,
     blocks: (doc.layout as unknown[]) || undefined,
-    content: isPost ? (doc.content as unknown) : undefined,
+    content: (doc.content as unknown) || undefined,
     isPost,
     isCornerstone: !!doc.isCornerstone,
     updatedAt: (doc.updatedAt as string) || undefined,

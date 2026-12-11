@@ -21,8 +21,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The `access` functions of the plugin's collections now return a promise. Payload awaits them; if
   you compose those of an exported collection factory yourself, `await` them too.
 
+### Changed
+
+- **Scores can move after upgrading.** Keywords are matched as whole words (plural endings accepted):
+  "art" is no longer found in "départ", and other inflections such as a feminine form no longer match.
+- Rule messages quote the configured limits instead of the default numbers.
+
 ### Fixed
 
+- **Custom thresholds now do something.** Title, description, word count, keyword density, Flesch and
+  slug limits saved in the SEO settings or passed as `thresholds` were ignored by the rules.
+  `keywordDensityMin` remains without effect.
+- **The editor scores like the dashboard.** The sidebar, the meta field counters and the previews now
+  use the disabled rules, weights and thresholds of the server, and treat only `posts` as posts.
+  Saving the SEO settings refreshes the cached analyses.
+- **The search preview of the `meta` group was always empty.** It now shows what is typed, under the
+  configured `siteUrl`.
+- The `content` field is read for every collection, not only `posts`.
+- Images known only by their id (editor form, dashboard audit at depth 0) are no longer reported as
+  missing their alt text; they are not judged.
+- A word that is only partly formatted or linked is counted as one word.
+- A focus keyword of three letters or fewer no longer passes the slug check automatically.
 - **The uninstall script no longer edits your code.** Rewriting it by text search could leave a config
   that no longer parsed, or delete a `return`. `seo-analyzer-uninstall` is now a dry run that lists the
   references by file and line; `--write` removes the package only once nothing imports it, and the import

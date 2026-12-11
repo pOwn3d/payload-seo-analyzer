@@ -12,7 +12,6 @@ import {
   extractTextFromLexical,
 } from '../helpers.js'
 import {
-  FLESCH_THRESHOLDS,
   READABILITY_THRESHOLDS,
   LONG_SENTENCE_MAX_RATIO,
   LONG_PARAGRAPH_WORDS,
@@ -20,12 +19,13 @@ import {
   LONG_SECTION_THRESHOLD,
 } from '../constants.js'
 import { getTranslations } from '../i18n.js'
+import { resolveThresholds } from '../helpers/thresholds.js'
 
 export function checkReadability(input: SeoInput, ctx: AnalysisContext): SeoCheck[] {
   const checks: SeoCheck[] = []
   const r = getTranslations(ctx.locale).rules.readability
   const locale = ctx.locale || 'fr'
-  const ft = FLESCH_THRESHOLDS[locale]
+  const { fleschPass, fleschWarn } = resolveThresholds(ctx.config.thresholds, locale)
   const rt = READABILITY_THRESHOLDS[locale]
   const { fullText, readabilityText, sentences, wordCount } = ctx
 
@@ -37,7 +37,7 @@ export function checkReadability(input: SeoInput, ctx: AnalysisContext): SeoChec
   // sentences (otherwise scannable content is unfairly scored as unreadable).
   const fleschScore = calculateFlesch(readabilityText || fullText, locale)
 
-  if (fleschScore >= ft.pass) {
+  if (fleschScore >= fleschPass) {
     checks.push({
       id: 'readability-flesch',
       label: r.fleschLabel,
@@ -47,7 +47,7 @@ export function checkReadability(input: SeoInput, ctx: AnalysisContext): SeoChec
       weight: 2,
       group: 'readability',
     })
-  } else if (fleschScore >= ft.warn) {
+  } else if (fleschScore >= fleschWarn) {
     checks.push({
       id: 'readability-flesch',
       label: r.fleschLabel,

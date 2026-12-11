@@ -8,7 +8,7 @@
  * - Keyword in any H2/H3 heading
  */
 import type { SeoCheck, SeoInput, AnalysisContext } from '../types.js'
-import { countWords, normalizeForComparison } from '../helpers.js'
+import { countWords, normalizeForComparison, containsKeyword, findKeywordPositions } from '../helpers.js'
 import { getTranslations } from '../i18n.js'
 
 
@@ -34,7 +34,7 @@ export function checkSecondaryKeywords(input: SeoInput, ctx: AnalysisContext): S
     const suffix = secondaryNormalizedKeywords.length > 1 ? ` (#${i + 1})` : ''
 
     // 1. Keyword in title
-    const kwInTitle = titleLower.includes(kw)
+    const kwInTitle = containsKeyword(kw, titleLower)
     checks.push({
       id: `secondary-kw-title-${i}`,
       label: r.titleLabel(suffix),
@@ -46,7 +46,7 @@ export function checkSecondaryKeywords(input: SeoInput, ctx: AnalysisContext): S
     })
 
     // 2. Keyword in meta description
-    const kwInDesc = descLower.includes(kw)
+    const kwInDesc = containsKeyword(kw, descLower)
     checks.push({
       id: `secondary-kw-desc-${i}`,
       label: r.descLabel(suffix),
@@ -58,17 +58,9 @@ export function checkSecondaryKeywords(input: SeoInput, ctx: AnalysisContext): S
     })
 
     // 3. Keyword in content (presence + basic density — no first-paragraph or stuffing check)
-    const kwPresent = fullTextLower.includes(kw)
-    if (kwPresent && ctx.wordCount > 0) {
+    const kwCount = findKeywordPositions(kw, fullTextLower).length
+    if (kwCount > 0 && ctx.wordCount > 0) {
       const kwWords = countWords(kw)
-      let kwCount = 0
-      let searchIdx = 0
-      while (true) {
-        const idx = fullTextLower.indexOf(kw, searchIdx)
-        if (idx === -1) break
-        kwCount++
-        searchIdx = idx + 1
-      }
       const density = (kwCount * kwWords) / ctx.wordCount * 100
 
       checks.push({
@@ -93,7 +85,7 @@ export function checkSecondaryKeywords(input: SeoInput, ctx: AnalysisContext): S
     }
 
     // 4. Keyword in any H2/H3
-    const kwInHeading = h2h3.some((h) => normalizeForComparison(h.text).includes(kw))
+    const kwInHeading = h2h3.some((h) => containsKeyword(kw, normalizeForComparison(h.text)))
     checks.push({
       id: `secondary-kw-heading-${i}`,
       label: r.headingLabel(suffix),

@@ -49,6 +49,8 @@ export interface SeoAnalysis {
   score: number // 0-100
   level: SeoLevel
   checks: SeoCheck[]
+  /** Words the analysis read, whatever rules are enabled. */
+  wordCount?: number
   /**
    * Separate "AI-readiness" indicator (SEO 2026) — how well the page is structured to be
    * CITED by generative engines (AI Overviews, ChatGPT, Perplexity). Aggregated from the
@@ -130,6 +132,7 @@ export interface SeoThresholds {
   metaDescLengthMax?: number
   minWordsGeneric?: number
   minWordsPost?: number
+  /** @deprecated No effect: the analyzer never penalises a low density. */
   keywordDensityMin?: number
   keywordDensityMax?: number
   fleschScorePass?: number
@@ -263,7 +266,7 @@ export interface AnalysisContext {
   /** All links found in the content (url + anchor text) */
   allLinks: Array<{ url: string; text: string }>
   /** Image statistics from blocks + content */
-  imageStats: { total: number; withAlt: number; altTexts: string[] }
+  imageStats: { total: number; withAlt: number; altTexts: string[]; unpopulated?: number }
   /** All sentences extracted from fullText */
   sentences: string[]
   /** Whether the content is a blog post (affects thresholds) */

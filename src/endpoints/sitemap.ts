@@ -15,7 +15,7 @@ import { seoCache } from '../cache.js'
  * built with (never by anything the caller sends): the document is identical for
  * every anonymous visitor, so a shared entry leaks nothing and is no oracle.
  * Cleared by the same afterChange invalidation as the other caches — see
- * CACHE_BASES in hooks/trackSeoScore.ts.
+ * CACHE_BASES in helpers/contentCaches.ts.
  */
 export const SITEMAP_XML_CACHE_BASE = 'sitemap-xml'
 

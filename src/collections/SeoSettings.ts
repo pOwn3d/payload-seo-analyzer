@@ -12,6 +12,7 @@
 
 import type { CollectionConfig } from 'payload'
 import { isSeoAdminRequest, isSeoPanelUser } from '../helpers/isAdmin.js'
+import { invalidateContentCaches } from '../helpers/contentCaches.js'
 
 export function createSeoSettingsCollection(): CollectionConfig {
   return {
@@ -31,6 +32,11 @@ export function createSeoSettingsCollection(): CollectionConfig {
       create: ({ req }) => isSeoAdminRequest(req),
       update: ({ req }) => isSeoAdminRequest(req),
       delete: ({ req }) => isSeoAdminRequest(req),
+    },
+    // Cached analyses were computed with the previous settings.
+    hooks: {
+      afterChange: [() => invalidateContentCaches()],
+      afterDelete: [() => invalidateContentCaches()],
     },
     fields: [
       {
@@ -110,7 +116,7 @@ export function createSeoSettingsCollection(): CollectionConfig {
           { name: 'metaDescLengthMax', type: 'number', label: { en: 'Meta desc — max length', fr: 'Meta desc — longueur max' }, admin: { description: { en: 'Default: 160', fr: 'Défaut : 160' } } },
           { name: 'minWordsGeneric', type: 'number', label: { en: 'Min words (pages)', fr: 'Mots min (pages)' }, admin: { description: { en: 'Default: 300', fr: 'Défaut : 300' } } },
           { name: 'minWordsPost', type: 'number', label: { en: 'Min words (posts)', fr: 'Mots min (articles)' }, admin: { description: { en: 'Default: 800', fr: 'Défaut : 800' } } },
-          { name: 'keywordDensityMin', type: 'number', label: { en: 'Min keyword density (%)', fr: 'Densité mot-clé min (%)' }, admin: { description: { en: 'Default: 0.5', fr: 'Défaut : 0.5' } } },
+          { name: 'keywordDensityMin', type: 'number', label: { en: 'Min keyword density (%)', fr: 'Densité mot-clé min (%)' }, admin: { description: { en: 'No effect: a low density is never penalised', fr: 'Sans effet : une densité faible n’est jamais pénalisée' } } },
           { name: 'keywordDensityMax', type: 'number', label: { en: 'Max keyword density (%)', fr: 'Densité mot-clé max (%)' }, admin: { description: { en: 'Default: 3', fr: 'Défaut : 3' } } },
           { name: 'fleschScorePass', type: 'number', label: { en: 'Min Flesch score', fr: 'Score Flesch min' }, admin: { description: { en: 'Default: 40', fr: 'Défaut : 40' } } },
           { name: 'slugMaxLength', type: 'number', label: { en: 'Max slug length', fr: 'Longueur max slug' }, admin: { description: { en: 'Default: 75', fr: 'Défaut : 75' } } },

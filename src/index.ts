@@ -386,16 +386,18 @@ function buildContext(data: SeoInput, config: SeoConfig): AnalysisContext {
   }
 
   // Image stats
-  const imageStats: { total: number; withAlt: number; altTexts: string[] } = {
+  const imageStats: AnalysisContext['imageStats'] & { unpopulated: number } = {
     total: 0,
     withAlt: 0,
     altTexts: [],
+    unpopulated: 0,
   }
 
   if (blocks && Array.isArray(blocks)) {
     const blockImgs = checkImagesInBlocks(blocks)
     imageStats.total += blockImgs.total
     imageStats.withAlt += blockImgs.withAlt
+    imageStats.unpopulated += blockImgs.unpopulated
     imageStats.altTexts.push(...blockImgs.altTexts)
   }
 
@@ -403,6 +405,7 @@ function buildContext(data: SeoInput, config: SeoConfig): AnalysisContext {
     const contentImgs = extractImagesFromLexical(content, maxDepth)
     imageStats.total += contentImgs.total
     imageStats.withAlt += contentImgs.withAlt
+    imageStats.unpopulated += contentImgs.unpopulated
     imageStats.altTexts.push(...contentImgs.altTexts)
   }
 
@@ -596,5 +599,5 @@ export function analyzeSeo(data: SeoInput, config?: SeoConfig): SeoAnalysis {
     aiReadiness = { score: aiScore, level: aiLevel, checkCount: aiChecks.length }
   }
 
-  return { score, level, checks, ...(aiReadiness ? { aiReadiness } : {}) }
+  return { score, level, checks, wordCount: ctx.wordCount, ...(aiReadiness ? { aiReadiness } : {}) }
 }

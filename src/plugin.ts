@@ -32,6 +32,7 @@ import { createIndexationAuditHandler } from './endpoints/indexationAudit.js'
 import { createHistoryHandler } from './endpoints/history.js'
 import { createSitemapAuditHandler } from './endpoints/sitemap-audit.js'
 import { createSettingsHandler } from './endpoints/settings.js'
+import { createAnalysisConfigHandler } from './endpoints/analysisConfig.js'
 import { createSuggestLinksHandler } from './endpoints/suggestLinks.js'
 import { createRedirectHandler } from './endpoints/createRedirect.js'
 import { createRedirectsHandler } from './endpoints/redirects.js'
@@ -552,6 +553,11 @@ export const seoAnalyzerPlugin =
         handler: createValidateHandler(targetCollections, targetGlobals, seoConfig),
       },
       {
+        path: `${basePath}/analysis-config`,
+        method: 'get',
+        handler: createAnalysisConfigHandler(seoConfig),
+      },
+      {
         path: `${basePath}/check-keyword`,
         method: 'get',
         handler: createCheckKeywordHandler(targetCollections, targetGlobals),
@@ -955,6 +961,7 @@ export const seoAnalyzerPlugin =
       seoAnalyzer: {
         ...((adminCustom.seoAnalyzer as Record<string, unknown> | undefined) ?? {}),
         features,
+        apiPath: `/api${basePath}`,
         ...(pluginConfig.customTranslations && { customTranslations: pluginConfig.customTranslations }),
       },
     }

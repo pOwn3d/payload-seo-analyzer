@@ -47,10 +47,43 @@ export function slugifyKeyword(kw: string): string {
 // Smart keyword matching for French multi-word keywords
 // ---------------------------------------------------------------------------
 
+const WORD_CHAR = /[\p{L}\p{N}]/u
+// Scripts written without spaces have no word boundary to look for.
+const UNSPACED_SCRIPT = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}]/u
+/** Endings accepted after a keyword, so that "chaise" still matches "chaises". */
+const PLURAL_ENDINGS = ['', 's', 'x', 'es']
+
+/**
+ * Start indexes of a keyword found as whole words: "art" is not in "depart".
+ * Both strings must be pre-normalized with `normalizeForComparison()`.
+ */
+export function findKeywordPositions(keyword: string, text: string): number[] {
+  const positions: number[] = []
+  if (!keyword) return positions
+  const spaced = !UNSPACED_SCRIPT.test(keyword)
+  const boundStart = spaced && WORD_CHAR.test(keyword.charAt(0))
+  const boundEnd = spaced && WORD_CHAR.test(keyword.charAt(keyword.length - 1))
+
+  for (let at = text.indexOf(keyword); at !== -1; at = text.indexOf(keyword, at + 1)) {
+    if (boundStart && WORD_CHAR.test(text.charAt(at - 1))) continue
+    const end = at + keyword.length
+    const endsWord = PLURAL_ENDINGS.some(
+      (ending) => text.startsWith(ending, end) && !WORD_CHAR.test(text.charAt(end + ending.length)),
+    )
+    if (boundEnd && !endsWord) continue
+    positions.push(at)
+  }
+  return positions
+}
+
+export function containsKeyword(keyword: string, text: string): boolean {
+  return findKeywordPositions(keyword, text).length > 0
+}
+
 /**
  * Smart keyword matching adapted for French.
  *
- * For 1-2 word keywords: exact substring match (accent-insensitive).
+ * For 1-2 word keywords: exact whole-word match (accent-insensitive).
  * For 3+ word keywords: all significant words (>3 chars) must be present
  * in the text. This handles French articles/prepositions that naturally
  * separate keyword components ("politique de confidentialité" vs
@@ -61,13 +94,13 @@ export function slugifyKeyword(kw: string): string {
 export function keywordMatchesText(normalizedKeyword: string, normalizedText: string): boolean {
   if (!normalizedKeyword || !normalizedText) return false
 
-  // Exact substring match always wins
-  if (normalizedText.includes(normalizedKeyword)) return true
+  // An exact phrase match always wins
+  if (containsKeyword(normalizedKeyword, normalizedText)) return true
 
   // For multi-word keywords, check if all significant words are present
   const kwWords = normalizedKeyword.split(/\s+/).filter((w) => w.length > 3)
   if (kwWords.length >= 2) {
-    return kwWords.every((w) => normalizedText.includes(w))
+    return kwWords.every((w) => containsKeyword(w, normalizedText))
   }
 
   return false
@@ -88,14 +121,7 @@ export function countKeywordOccurrences(
   const kwWordCount = countWords(normalizedKeyword)
 
   // Count exact phrase occurrences
-  let exactCount = 0
-  let searchIdx = 0
-  while (true) {
-    const idx = normalizedText.indexOf(normalizedKeyword, searchIdx)
-    if (idx === -1) break
-    exactCount++
-    searchIdx = idx + 1
-  }
+  const exactCount = findKeywordPositions(normalizedKeyword, normalizedText).length
 
   if (exactCount > 0 || totalWordCount === 0) {
     const density = totalWordCount > 0 ? ((exactCount * kwWordCount) / totalWordCount) * 100 : 0
@@ -109,17 +135,7 @@ export function countKeywordOccurrences(
   }
 
   // Count occurrences of each significant word, take the minimum
-  const wordCounts = significantWords.map((word) => {
-    let count = 0
-    let idx = 0
-    while (true) {
-      const pos = normalizedText.indexOf(word, idx)
-      if (pos === -1) break
-      count++
-      idx = pos + 1
-    }
-    return count
-  })
+  const wordCounts = significantWords.map((word) => findKeywordPositions(word, normalizedText).length)
 
   const allPresent = wordCounts.every((c) => c > 0)
   const minCount = Math.min(...wordCounts)
@@ -242,6 +258,14 @@ export function detectPageType(
 // Lexical extraction
 // ---------------------------------------------------------------------------
 
+// Formatting or linking part of a word splits it into several of these nodes.
+const INLINE_NODE_TYPES = new Set(['text', 'link', 'autolink'])
+
+function isInlineNode(node: unknown): boolean {
+  const type = (node as { type?: unknown } | null)?.type
+  return typeof type === 'string' && INLINE_NODE_TYPES.has(type)
+}
+
 /**
  * Recursively extract plain text from a Lexical JSON tree.
  * @param maxDepth Maximum recursion depth to prevent stack overflow (default: 50)
@@ -271,9 +295,16 @@ function _extractText(
 
   // Recurse into children
   if (Array.isArray(n.children)) {
-    const joined = n.children
-      .map((child: unknown) => _extractText(child, depth + 1, maxDepth, sentenceBoundaries))
-      .join(' ')
+    // Inline neighbours are glued back together (they carry their own spaces);
+    // anything else is separated by a space.
+    const children: unknown[] = n.children
+    const joined = children
+      .map((child, i) => {
+        const part = _extractText(child, depth + 1, maxDepth, sentenceBoundaries)
+        const glued = i === 0 || (isInlineNode(child) && isInlineNode(children[i - 1]))
+        return glued ? part : ` ${part}`
+      })
+      .join('')
     // When sentenceBoundaries is enabled (readability analysis only), block-level
     // nodes terminate a sentence. Without this, list items and paragraphs — which
     // frequently lack trailing punctuation — get concatenated into one giant
@@ -387,6 +418,36 @@ export function extractLinkUrlsFromLexical(node: unknown): string[] {
   return extractLinksFromLexical(node).map((l) => l.url)
 }
 
+export interface ImageStats {
+  total: number
+  withAlt: number
+  altTexts: string[]
+  /** Images known only by their id (not populated): counted, but not judged. */
+  unpopulated: number
+}
+
+const noImages = (): ImageStats => ({ total: 0, withAlt: 0, altTexts: [], unpopulated: 0 })
+
+function addImage(stats: ImageStats, media: unknown): void {
+  stats.total++
+  if (!media || typeof media !== 'object') {
+    stats.unpopulated++
+    return
+  }
+  const alt = (media as { alt?: unknown }).alt
+  if (typeof alt === 'string' && alt.trim().length > 0) {
+    stats.withAlt++
+    stats.altTexts.push(alt.trim())
+  }
+}
+
+function mergeImages(into: ImageStats, from: ImageStats): void {
+  into.total += from.total
+  into.withAlt += from.withAlt
+  into.unpopulated += from.unpopulated
+  into.altTexts.push(...from.altTexts)
+}
+
 /**
  * Extract images from a Lexical JSON tree.
  * @param maxDepth Maximum recursion depth to prevent stack overflow (default: 50)
@@ -394,82 +455,42 @@ export function extractLinkUrlsFromLexical(node: unknown): string[] {
 export function extractImagesFromLexical(
   node: unknown,
   maxDepth: number = MAX_RECURSION_DEPTH,
-): {
-  total: number
-  withAlt: number
-  altTexts: string[]
-} {
+): ImageStats {
   return _extractImages(node, 0, maxDepth)
 }
 
-function _extractImages(
-  node: unknown,
-  depth: number,
-  maxDepth: number,
-): { total: number; withAlt: number; altTexts: string[] } {
-  if (depth >= maxDepth || !node || typeof node !== 'object') {
-    return { total: 0, withAlt: 0, altTexts: [] }
-  }
+function _extractImages(node: unknown, depth: number, maxDepth: number): ImageStats {
+  const stats = noImages()
+  if (depth >= maxDepth || !node || typeof node !== 'object') return stats
 
   const n = node as Record<string, unknown>
-  let total = 0
-  let withAlt = 0
-  const altTexts: string[] = []
 
-  if (n.type === 'upload') {
-    total++
-    const value = n.value as Record<string, unknown> | undefined
-    if (value?.alt && typeof value.alt === 'string' && value.alt.trim().length > 0) {
-      withAlt++
-      altTexts.push(value.alt.trim())
-    }
-  }
+  if (n.type === 'upload') addImage(stats, n.value)
 
   if (Array.isArray(n.children)) {
-    for (const child of n.children) {
-      const result = _extractImages(child, depth + 1, maxDepth)
-      total += result.total
-      withAlt += result.withAlt
-      altTexts.push(...result.altTexts)
-    }
+    for (const child of n.children) mergeImages(stats, _extractImages(child, depth + 1, maxDepth))
   }
 
   if (n.root && typeof n.root === 'object') {
-    const result = _extractImages(n.root, depth + 1, maxDepth)
-    total += result.total
-    withAlt += result.withAlt
-    altTexts.push(...result.altTexts)
+    mergeImages(stats, _extractImages(n.root, depth + 1, maxDepth))
   }
 
-  return { total, withAlt, altTexts }
+  return stats
 }
 
 /**
  * Check images in blocks (MediaBlock, Content columns, etc.).
  */
-export function checkImagesInBlocks(blocks: unknown[]): {
-  total: number
-  withAlt: number
-  altTexts: string[]
-} {
-  let total = 0
-  let withAlt = 0
-  const altTexts: string[] = []
+export function checkImagesInBlocks(blocks: unknown[]): ImageStats {
+  const stats = noImages()
 
   for (const block of blocks) {
     if (!block || typeof block !== 'object') continue
     const b = block as Record<string, unknown>
 
     // MediaBlock
-    if (b.blockType === 'mediaBlock' || b.blockType === 'media') {
-      const media = b.media as Record<string, unknown> | undefined
-      if (media) {
-        total++
-        if (media.alt && typeof media.alt === 'string' && media.alt.trim().length > 0) {
-          withAlt++
-          altTexts.push(media.alt.trim())
-        }
-      }
+    if ((b.blockType === 'mediaBlock' || b.blockType === 'media') && b.media) {
+      addImage(stats, b.media)
     }
 
     // Content blocks may embed images via richText
@@ -477,18 +498,13 @@ export function checkImagesInBlocks(blocks: unknown[]): {
       for (const col of b.columns) {
         if (col && typeof col === 'object') {
           const colObj = col as Record<string, unknown>
-          if (colObj.richText) {
-            const imgs = extractImagesFromLexical(colObj.richText)
-            total += imgs.total
-            withAlt += imgs.withAlt
-            altTexts.push(...imgs.altTexts)
-          }
+          if (colObj.richText) mergeImages(stats, extractImagesFromLexical(colObj.richText))
         }
       }
     }
   }
 
-  return { total, withAlt, altTexts }
+  return stats
 }
 
 // ---------------------------------------------------------------------------

@@ -175,8 +175,10 @@ Every field of `SeoPluginConfig`. All are optional.
 | `retentionDays` | `Partial<Record<'seo-rank-history' \| 'seo-score-history' \| 'seo-performance' \| 'seo-logs', number>>` | — | Days of history to keep, per time-series collection. Opt-in: without it nothing is ever deleted. See [Retention](#retention). |
 
 `thresholds` accepts `titleLengthMin`, `titleLengthMax`, `metaDescLengthMin`, `metaDescLengthMax`,
-`minWordsGeneric`, `minWordsPost`, `keywordDensityMin`, `keywordDensityMax`, `fleschScorePass` and
-`slugMaxLength`.
+`minWordsGeneric`, `minWordsPost`, `keywordDensityMax`, `fleschScorePass` (default 40 in French, 60 in
+English) and `slugMaxLength`. `keywordDensityMin` is still accepted but has no effect: a low density
+is never penalised. The values saved in the SEO settings override these, and the dashboard, the editor
+sidebar, the meta field counters and the previews all use the same merged result.
 
 ```ts
 seoAnalyzerPlugin({
@@ -323,6 +325,7 @@ config, since Payload exposes a REST API for every collection.
 | Method | Path | Access | Purpose |
 |---|---|---|---|
 | `GET` `POST` | `/validate` | Authenticated | Full analysis of one document or global. |
+| `GET` | `/analysis-config` | Authenticated | Disabled rules, weights, thresholds and site URL the editor scores with. |
 | `GET` | `/check-keyword` | Authenticated | Whether a focus keyword is already used elsewhere. |
 | `POST` | `/generate` | Authenticated | Runs your `generateTitle` / `generateDescription` / `generateImage` / `generateURL`. |
 | `POST` | `/suggest-links` | Authenticated | Internal-link suggestions; rate limited to 120/min, index cached 15 min. |

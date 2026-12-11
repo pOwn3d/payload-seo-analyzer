@@ -15,12 +15,12 @@ export interface RuleTranslations {
   title: {
     missingLabel: string
     missingMessage: string
-    missingTip: string
+    missingTip: (min: number, max: number) => string
     lengthLabel: string
-    lengthShort: (len: number) => string
-    lengthShortTip: string
-    lengthLong: (len: number) => string
-    lengthLongTip: string
+    lengthShort: (len: number, min: number, max: number) => string
+    lengthShortTip: (min: number) => string
+    lengthLong: (len: number, max: number) => string
+    lengthLongTip: (max: number) => string
     lengthPass: (len: number) => string
     keywordLabel: string
     keywordPass: (kw: string) => string
@@ -55,12 +55,12 @@ export interface RuleTranslations {
   metaDescription: {
     missingLabel: string
     missingMessage: string
-    missingTip: string
+    missingTip: (min: number, max: number) => string
     lengthLabel: string
-    lengthShort: (len: number) => string
+    lengthShort: (len: number, min: number, max: number) => string
     lengthShortTip: string
-    lengthLong: (len: number) => string
-    lengthLongTip: string
+    lengthLong: (len: number, max: number) => string
+    lengthLongTip: (max: number) => string
     lengthPass: (len: number) => string
     keywordLabel: string
     keywordPass: (kw: string) => string
@@ -99,7 +99,7 @@ export interface RuleTranslations {
     missingLabel: string
     missingMessage: string
     lengthLabel: string
-    lengthFail: (len: number) => string
+    lengthFail: (len: number, max: number) => string
     lengthPass: (len: number) => string
     formatLabel: string
     formatFail: string
@@ -123,7 +123,7 @@ export interface RuleTranslations {
     keywordIntroPass: string
     keywordIntroFail: (kw: string) => string
     densityLabel: string
-    densityOverstuffed: (density: string) => string
+    densityOverstuffed: (density: string, max: number) => string
     densityHigh: (density: string) => string
     densityPass: (density: string) => string
     densityPassWordLevel: (density: string) => string
@@ -151,10 +151,10 @@ export interface RuleTranslations {
     listsFail: string
     listsTip: string
     // Min word labels by page type
-    minWordsPost: string
+    minWordsPost: (min: number) => string
     minWordsForm: string
     minWordsLegal: string
-    minWordsGeneric: string
+    minWordsGeneric: (min: number) => string
   }
   secondaryKeywords: {
     titleLabel: (suffix: string) => string
@@ -225,7 +225,7 @@ export interface RuleTranslations {
     focusKeywordFail: string
     metaDescLabel: string
     metaDescPass: (len: number) => string
-    metaDescWarn: (len: number) => string
+    metaDescWarn: (len: number, min: number, max: number) => string
     metaDescFail: string
   }
   readability: {
@@ -535,12 +535,12 @@ const rulesFr: RuleTranslations = {
   title: {
     missingLabel: 'Meta title',
     missingMessage: 'Meta title manquant — Ajoutez un titre pour le referencement.',
-    missingTip: 'Redigez un titre de 30-60 caracteres contenant le mot-cle principal et le nom de marque.',
+    missingTip: (min, max) => `Redigez un titre de ${min}-${max} caracteres contenant le mot-cle principal et le nom de marque.`,
     lengthLabel: 'Longueur du title',
-    lengthShort: (len) => `Meta title (${len} car.) — Trop court. Visez 30 a 60 caracteres.`,
-    lengthShortTip: 'Ajoutez des mots descriptifs ou le nom de marque pour atteindre 30 caracteres minimum.',
-    lengthLong: (len) => `Meta title (${len} car.) — Trop long, sera coupe dans Google. Reduisez a 60 max.`,
-    lengthLongTip: 'Google tronque au-dela de ~60 caracteres. Supprimez les mots superflus et gardez l\'essentiel.',
+    lengthShort: (len, min, max) => `Meta title (${len} car.) — Trop court. Visez ${min} a ${max} caracteres.`,
+    lengthShortTip: (min) => `Ajoutez des mots descriptifs ou le nom de marque pour atteindre ${min} caracteres minimum.`,
+    lengthLong: (len, max) => `Meta title (${len} car.) — Trop long, sera coupe dans Google. Reduisez a ${max} max.`,
+    lengthLongTip: (max) => `Au-dela de ${max} caracteres, supprimez les mots superflus et gardez l'essentiel.`,
     lengthPass: (len) => `Meta title (${len} car.) — Longueur ideale.`,
     keywordLabel: 'Mot-cle dans le title',
     keywordPass: (kw) => `Le mot-cle "${kw}" est present dans le meta title.`,
@@ -575,12 +575,12 @@ const rulesFr: RuleTranslations = {
   metaDescription: {
     missingLabel: 'Meta description',
     missingMessage: 'Meta description manquante — Ajoutez une description pour le referencement.',
-    missingTip: 'Redigez une phrase de 120-160 caracteres qui resume la page et incite au clic. Incluez le mot-cle principal.',
+    missingTip: (min, max) => `Redigez une phrase de ${min}-${max} caracteres qui resume la page et incite au clic. Incluez le mot-cle principal.`,
     lengthLabel: 'Longueur de la description',
-    lengthShort: (len) => `Meta description (${len} car.) — Trop courte. Visez 120 a 160 caracteres.`,
+    lengthShort: (len, min, max) => `Meta description (${len} car.) — Trop courte. Visez ${min} a ${max} caracteres.`,
     lengthShortTip: 'Completez avec les benefices de la page ou un appel a l\'action (ex: "Devis gratuit en 24h").',
-    lengthLong: (len) => `Meta description (${len} car.) — Trop longue, sera coupee. Reduisez a 160 max.`,
-    lengthLongTip: 'Google tronque au-dela de ~160 caracteres. Supprimez les details secondaires et gardez l\'essentiel.',
+    lengthLong: (len, max) => `Meta description (${len} car.) — Trop longue, sera coupee. Reduisez a ${max} max.`,
+    lengthLongTip: (max) => `Au-dela de ${max} caracteres, supprimez les details secondaires et gardez l'essentiel.`,
     lengthPass: (len) => `Meta description (${len} car.) — Longueur ideale.`,
     keywordLabel: 'Mot-cle dans la description',
     keywordPass: (kw) => `Le mot-cle "${kw}" est present dans la meta description.`,
@@ -619,7 +619,7 @@ const rulesFr: RuleTranslations = {
     missingLabel: 'Slug (URL)',
     missingMessage: 'Slug manquant — Definissez une URL pour cette page.',
     lengthLabel: 'Longueur du slug',
-    lengthFail: (len) => `Slug trop long (${len} car.) — Gardez-le sous 75 caracteres.`,
+    lengthFail: (len, max) => `Slug trop long (${len} car.) — Gardez-le sous ${max} caracteres.`,
     lengthPass: (len) => `Slug valide (${len} car.).`,
     formatLabel: 'Format du slug',
     formatFail: 'Slug contient des caracteres speciaux ou majuscules — Utilisez uniquement des minuscules, chiffres et tirets.',
@@ -643,7 +643,7 @@ const rulesFr: RuleTranslations = {
     keywordIntroPass: 'Le mot-cle apparait dans le premier paragraphe — Bonne pratique.',
     keywordIntroFail: (kw) => `Ajoutez le mot-cle "${kw}" dans les premieres phrases du contenu.`,
     densityLabel: 'Densite du mot-cle',
-    densityOverstuffed: (density) => `Densite du mot-cle : ${density}% — Trop eleve (>3%), risque de suroptimisation (keyword stuffing).`,
+    densityOverstuffed: (density, max) => `Densite du mot-cle : ${density}% — Trop eleve (>${max}%), risque de suroptimisation (keyword stuffing).`,
     densityHigh: (density) => `Densite du mot-cle : ${density}% — Legerement elevee, restez naturel pour eviter la sur-optimisation.`,
     densityPass: (density) => `Densite du mot-cle : ${density}% — Usage naturel, aucun bourrage detecte.`,
     densityPassWordLevel: (density) => `Les composants du mot-cle sont presents dans le contenu (densite estimee : ${density}%).`,
@@ -670,10 +670,10 @@ const rulesFr: RuleTranslations = {
     listsPass: (count) => `${count} liste(s) detectee(s) — Les listes ameliorent la lisibilite et les chances de featured snippet.`,
     listsFail: 'Aucune liste detectee — Ajoutez des listes a puces ou numerotees pour structurer le contenu.',
     listsTip: 'Utilisez des listes pour enumerer des etapes, des avantages ou des fonctionnalites. Google les utilise souvent pour les featured snippets.',
-    minWordsPost: '800 mots (article)',
+    minWordsPost: (min) => `${min} mots (article)`,
     minWordsForm: '150 mots (page formulaire)',
     minWordsLegal: '200 mots (page legale)',
-    minWordsGeneric: '300 mots (page)',
+    minWordsGeneric: (min) => `${min} mots (page)`,
   },
   secondaryKeywords: {
     titleLabel: (suffix) => `Mot-cle secondaire dans le title${suffix}`,
@@ -744,7 +744,7 @@ const rulesFr: RuleTranslations = {
     focusKeywordFail: 'Un contenu pilier DOIT avoir un mot-cle principal — Definissez-le dans la sidebar.',
     metaDescLabel: 'Meta description du contenu pilier',
     metaDescPass: (len) => `Meta description de ${len} caracteres — Optimale pour un contenu pilier.`,
-    metaDescWarn: (len) => `Meta description de ${len} caracteres — Visez entre 120 et 160 caracteres pour un contenu pilier.`,
+    metaDescWarn: (len, min, max) => `Meta description de ${len} caracteres — Visez entre ${min} et ${max} caracteres pour un contenu pilier.`,
     metaDescFail: 'Un contenu pilier DOIT avoir une meta description — C\'est essentiel pour le CTR dans les SERP.',
   },
   readability: {
@@ -924,12 +924,12 @@ const rulesEn: RuleTranslations = {
   title: {
     missingLabel: 'Meta title',
     missingMessage: 'Meta title is missing — Add a title for search engine optimization.',
-    missingTip: 'Write a 30-60 character title containing the focus keyword and brand name.',
+    missingTip: (min, max) => `Write a ${min}-${max} character title containing the focus keyword and brand name.`,
     lengthLabel: 'Title length',
-    lengthShort: (len) => `Meta title (${len} chars) — Too short. Aim for 30 to 60 characters.`,
-    lengthShortTip: 'Add descriptive words or the brand name to reach at least 30 characters.',
-    lengthLong: (len) => `Meta title (${len} chars) — Too long, will be truncated in Google. Reduce to 60 max.`,
-    lengthLongTip: 'Google truncates beyond ~60 characters. Remove unnecessary words and keep the essentials.',
+    lengthShort: (len, min, max) => `Meta title (${len} chars) — Too short. Aim for ${min} to ${max} characters.`,
+    lengthShortTip: (min) => `Add descriptive words or the brand name to reach at least ${min} characters.`,
+    lengthLong: (len, max) => `Meta title (${len} chars) — Too long, will be truncated in Google. Reduce to ${max} max.`,
+    lengthLongTip: (max) => `Beyond ${max} characters, remove unnecessary words and keep the essentials.`,
     lengthPass: (len) => `Meta title (${len} chars) — Ideal length.`,
     keywordLabel: 'Keyword in title',
     keywordPass: (kw) => `The keyword "${kw}" is present in the meta title.`,
@@ -964,12 +964,12 @@ const rulesEn: RuleTranslations = {
   metaDescription: {
     missingLabel: 'Meta description',
     missingMessage: 'Meta description is missing — Add a description for search engine optimization.',
-    missingTip: 'Write a 120-160 character sentence that summarizes the page and encourages clicks. Include the focus keyword.',
+    missingTip: (min, max) => `Write a ${min}-${max} character sentence that summarizes the page and encourages clicks. Include the focus keyword.`,
     lengthLabel: 'Description length',
-    lengthShort: (len) => `Meta description (${len} chars) — Too short. Aim for 120 to 160 characters.`,
+    lengthShort: (len, min, max) => `Meta description (${len} chars) — Too short. Aim for ${min} to ${max} characters.`,
     lengthShortTip: 'Complete with page benefits or a call to action (e.g. "Free quote within 24h").',
-    lengthLong: (len) => `Meta description (${len} chars) — Too long, will be truncated. Reduce to 160 max.`,
-    lengthLongTip: 'Google truncates beyond ~160 characters. Remove secondary details and keep the essentials.',
+    lengthLong: (len, max) => `Meta description (${len} chars) — Too long, will be truncated. Reduce to ${max} max.`,
+    lengthLongTip: (max) => `Beyond ${max} characters, remove secondary details and keep the essentials.`,
     lengthPass: (len) => `Meta description (${len} chars) — Ideal length.`,
     keywordLabel: 'Keyword in description',
     keywordPass: (kw) => `The keyword "${kw}" is present in the meta description.`,
@@ -1008,7 +1008,7 @@ const rulesEn: RuleTranslations = {
     missingLabel: 'Slug (URL)',
     missingMessage: 'Slug is missing — Define a URL for this page.',
     lengthLabel: 'Slug length',
-    lengthFail: (len) => `Slug too long (${len} chars) — Keep it under 75 characters.`,
+    lengthFail: (len, max) => `Slug too long (${len} chars) — Keep it under ${max} characters.`,
     lengthPass: (len) => `Valid slug (${len} chars).`,
     formatLabel: 'Slug format',
     formatFail: 'Slug contains special characters or uppercase — Use only lowercase, numbers and hyphens.',
@@ -1032,7 +1032,7 @@ const rulesEn: RuleTranslations = {
     keywordIntroPass: 'The keyword appears in the first paragraph — Good practice.',
     keywordIntroFail: (kw) => `Add the keyword "${kw}" in the first sentences of the content.`,
     densityLabel: 'Keyword density',
-    densityOverstuffed: (density) => `Keyword density: ${density}% — Too high (>3%), risk of keyword stuffing.`,
+    densityOverstuffed: (density, max) => `Keyword density: ${density}% — Too high (>${max}%), risk of keyword stuffing.`,
     densityHigh: (density) => `Keyword density: ${density}% — Slightly high; keep it natural to avoid over-optimisation.`,
     densityPass: (density) => `Keyword density: ${density}% — Natural usage, no stuffing detected.`,
     densityPassWordLevel: (density) => `Keyword components are present in the content (estimated density: ${density}%).`,
@@ -1059,10 +1059,10 @@ const rulesEn: RuleTranslations = {
     listsPass: (count) => `${count} list(s) detected — Lists improve readability and featured snippet chances.`,
     listsFail: 'No list detected — Add bullet or numbered lists to structure the content.',
     listsTip: 'Use lists to enumerate steps, benefits or features. Google often uses them for featured snippets.',
-    minWordsPost: '800 words (article)',
+    minWordsPost: (min) => `${min} words (article)`,
     minWordsForm: '150 words (form page)',
     minWordsLegal: '200 words (legal page)',
-    minWordsGeneric: '300 words (page)',
+    minWordsGeneric: (min) => `${min} words (page)`,
   },
   secondaryKeywords: {
     titleLabel: (suffix) => `Secondary keyword in title${suffix}`,
@@ -1133,7 +1133,7 @@ const rulesEn: RuleTranslations = {
     focusKeywordFail: 'Pillar content MUST have a focus keyword — Define it in the sidebar.',
     metaDescLabel: 'Pillar content meta description',
     metaDescPass: (len) => `Meta description of ${len} characters — Optimal for pillar content.`,
-    metaDescWarn: (len) => `Meta description of ${len} characters — Aim for 120 to 160 characters for pillar content.`,
+    metaDescWarn: (len, min, max) => `Meta description of ${len} characters — Aim for ${min} to ${max} characters for pillar content.`,
     metaDescFail: 'Pillar content MUST have a meta description — Essential for CTR in SERPs.',
   },
   readability: {
