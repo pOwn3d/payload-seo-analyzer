@@ -1,8 +1,12 @@
 #!/usr/bin/env node
 
-// Cleanup script for this package.
-// Removes all imports and plugin calls from source files before uninstalling it.
-// Usage: npx seo-analyzer-uninstall
+// Uninstall helper for this package.
+//
+// It never edits your source files: it lists every line that still refers to the
+// package, for you to remove. A dry run is the default; `--write` removes the
+// package and regenerates the import map, once the code no longer imports it.
+//
+// Usage: npx seo-analyzer-uninstall [--write]
 
 import fs from 'node:fs'
 import path from 'node:path'
@@ -34,11 +38,8 @@ function escapeRe(value) {
 
 const PKG_RE_SOURCE = escapeRe(PACKAGE_NAME)
 
-// Regex to match any import line from this package (value + type imports)
-const IMPORT_RE = new RegExp(
-  `^\\s*import\\s+(?:type\\s+)?(?:\\{[^}]*\\}|[\\w]+)\\s+from\\s+['"]${PKG_RE_SOURCE}(?:\\/[^'"]*)?['"]\\s*;?\\s*$`,
-  'gm',
-)
+/** The package, or one of its subpaths, written as a string: an import, a require, a component path. */
+const SPECIFIER_RE = new RegExp(`['"\`]${PKG_RE_SOURCE}(?:[/#][^'"\`]*)?['"\`]`)
 
 /**
  * Extract imported names from a file that come from this package.
@@ -48,16 +49,15 @@ const IMPORT_RE = new RegExp(
 export function extractImportedNames(content) {
   const names = []
   const re = new RegExp(
-    `^\\s*import\\s+(?:type\\s+)?\\{([^}]*)\\}\\s+from\\s+['"]${PKG_RE_SOURCE}(?:\\/[^'"]*)?['"]\\s*;?\\s*$`,
+    `^[ \\t]*import\\s+(?:type\\s+)?([\\w$\\s,{}*]+?)\\s+from\\s+['"]${PKG_RE_SOURCE}(?:\\/[^'"]*)?['"]`,
     'gm',
   )
   let match
   while ((match = re.exec(content)) !== null) {
-    const specifiers = match[1]
-    for (const spec of specifiers.split(',')) {
-      const trimmed = spec.trim()
+    for (const spec of match[1].replace(/[{}]/g, ',').split(',')) {
+      const trimmed = spec.trim().replace(/^type\s+/, '')
       if (!trimmed) continue
-      // Handle `foo as bar` → use bar (local name)
+      // Handle `foo as bar` and `* as bar` → use bar (local name)
       const asParts = trimmed.split(/\s+as\s+/)
       names.push(asParts.length > 1 ? asParts[1].trim() : trimmed)
     }
@@ -66,153 +66,44 @@ export function extractImportedNames(content) {
 }
 
 /**
- * Recursively find all .ts and .tsx files in a directory
+ * The lines of a file that depend on this package: those naming it, and those
+ * using something imported from it. `imports` marks the former — removing the
+ * package while one remains would break the build.
  */
-function findSourceFiles(dir) {
-  const results = []
-  if (!fs.existsSync(dir)) return results
+export function findReferences(content) {
+  const names = extractImportedNames(content)
+  const usage = names.length
+    ? new RegExp(`(?<![\\w$])(?:${names.map(escapeRe).join('|')})(?![\\w$])`)
+    : null
 
-  const entries = fs.readdirSync(dir, { withFileTypes: true })
-  for (const entry of entries) {
+  return content.split('\n').flatMap((text, index) => {
+    const imports = SPECIFIER_RE.test(text)
+    if (!imports && !usage?.test(text)) return []
+    return [{ line: index + 1, text: text.trim(), imports }]
+  })
+}
+
+/** Build output and static assets, skipped at the project root only. */
+const ROOT_SKIPPED = new Set(['build', 'coverage', 'dist', 'out', 'public'])
+
+/**
+ * Recursively find the JavaScript and TypeScript sources of a project. The
+ * generated `importMap.js` is left out: the last step rewrites it.
+ */
+function findSourceFiles(dir, isRoot = true) {
+  const results = []
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const fullPath = path.join(dir, entry.name)
     if (entry.isDirectory()) {
       // Skip node_modules and hidden directories
       if (entry.name === 'node_modules' || entry.name.startsWith('.')) continue
-      results.push(...findSourceFiles(fullPath))
-    } else if (/\.(ts|tsx)$/.test(entry.name)) {
+      if (isRoot && ROOT_SKIPPED.has(entry.name)) continue
+      results.push(...findSourceFiles(fullPath, false))
+    } else if (entry.isFile() && /\.[cm]?[jt]sx?$/.test(entry.name) && entry.name !== 'importMap.js') {
       results.push(fullPath)
     }
   }
   return results
-}
-
-/**
- * Remove a plugin call like `seoAnalyzerPlugin({ ... })` from a plugins array.
- * Only removes calls for function names that were actually imported from our package.
- * Handles nested braces/parens across multiple lines.
- */
-function removePluginCalls(content, callNames) {
-  let modified = content
-
-  for (const fnName of callNames) {
-    let searchFrom = 0
-    while (true) {
-      const callIndex = modified.indexOf(`${fnName}(`, searchFrom)
-      if (callIndex === -1) break
-
-      // Verify this is actually our function call (not something like "mySeoAnalyzerPlugin")
-      if (callIndex > 0 && /[\w$]/.test(modified[callIndex - 1])) {
-        searchFrom = callIndex + fnName.length
-        continue
-      }
-
-      // Also check the char after fnName( isn't making a different identifier
-      // (already handled by the `(` in the search string)
-
-      // Find the start of this expression line
-      let lineStart = callIndex
-      while (lineStart > 0 && modified[lineStart - 1] !== '\n') {
-        lineStart--
-      }
-
-      // Find the matching closing paren for the function call
-      const openParen = callIndex + fnName.length
-      let depth = 0
-      let endIndex = openParen
-      for (let i = openParen; i < modified.length; i++) {
-        if (modified[i] === '(') depth++
-        else if (modified[i] === ')') {
-          depth--
-          if (depth === 0) {
-            endIndex = i + 1
-            break
-          }
-        }
-      }
-
-      // Check for trailing comma and whitespace
-      let removeEnd = endIndex
-      const afterCall = modified.slice(endIndex)
-      const trailingMatch = afterCall.match(/^\s*,/)
-      if (trailingMatch) {
-        removeEnd = endIndex + trailingMatch[0].length
-      }
-
-      // Determine the full range to remove
-      let removeStart = lineStart
-      // Include the newline before this line
-      if (removeStart > 0 && modified[removeStart - 1] === '\n') {
-        removeStart--
-      }
-
-      // If no trailing comma, remove a leading comma instead
-      if (!trailingMatch) {
-        let lookBack = removeStart
-        while (lookBack > 0 && /[\s\n]/.test(modified[lookBack - 1])) {
-          lookBack--
-        }
-        if (lookBack > 0 && modified[lookBack - 1] === ',') {
-          removeStart = lookBack - 1
-        }
-      }
-
-      // Remove the block
-      modified = modified.slice(0, removeStart) + modified.slice(removeEnd)
-      // Don't advance searchFrom since content shifted
-    }
-  }
-
-  return modified
-}
-
-/**
- * Clean up consecutive empty lines (max 1 empty line between content)
- */
-function cleanEmptyLines(content) {
-  return content.replace(/\n{3,}/g, '\n\n')
-}
-
-/**
- * Clean orphan trailing commas before closing brackets/parens
- * e.g., `,\n]` becomes `\n]`
- */
-function cleanOrphanCommas(content) {
-  return content.replace(/,(\s*\n\s*[)\]])/g, '$1')
-}
-
-/**
- * Process a single file: remove imports and plugin calls
- */
-export function processFile(filePath) {
-  const original = fs.readFileSync(filePath, 'utf-8')
-
-  // Check if this file references the package at all
-  if (!original.includes(PACKAGE_NAME)) {
-    return null
-  }
-
-  let content = original
-
-  // 1. Extract the names actually imported from our package (before removing imports)
-  const importedNames = extractImportedNames(content)
-
-  // 2. Remove import lines
-  content = content.replace(IMPORT_RE, '')
-
-  // 3. Remove plugin calls only for names imported from our package
-  if (importedNames.length > 0) {
-    content = removePluginCalls(content, importedNames)
-  }
-
-  // 4. Clean up
-  content = cleanOrphanCommas(content)
-  content = cleanEmptyLines(content)
-
-  if (content === original) {
-    return null
-  }
-
-  return content
 }
 
 // ── Helpers ───────────────────────────────────────────────
@@ -286,67 +177,65 @@ export function leftoverNotice() {
   ]
 }
 
-function main() {
+function printLeftovers() {
+  for (const line of leftoverNotice()) {
+    console.log(line === '' ? '' : `  ${line}`)
+  }
+  console.log('')
+}
+
+function main(args) {
   // Determine project root
   const projectDir = process.env.INIT_CWD || process.cwd()
-  const srcDir = path.join(projectDir, 'src')
   const pm = detectPackageManager(projectDir)
+  const write = args.includes('--write') && !args.includes('--dry-run')
+
+  const removeCmd = `${pm === 'npm' ? 'npm uninstall' : `${pm} remove`} ${PACKAGE_NAME}`
+  const importmapCmd = `${pm} run generate:importmap`
 
   console.log('')
-  console.log('  \x1b[36m@consilioweb/seo-analyzer\x1b[0m — Full Uninstall')
+  console.log(`  \x1b[36m${PACKAGE_NAME}\x1b[0m — Uninstall${write ? '' : ' (dry run)'}`)
   console.log('  ─────────────────────────────────────────────')
   console.log(`  Project: \x1b[33m${projectDir}\x1b[0m`)
   console.log(`  Package manager: \x1b[33m${pm}\x1b[0m`)
   console.log('')
 
-  // ── Step 1: Clean source files ──
-  console.log('  \x1b[36m[1/3]\x1b[0m Cleaning source files...')
+  let blocked = false
+  const references = findSourceFiles(projectDir).flatMap((filePath) => {
+    const found = findReferences(fs.readFileSync(filePath, 'utf-8'))
+    blocked ||= found.some((reference) => reference.imports)
+    const file = path.relative(projectDir, filePath)
+    return found.map((reference) => `${file}:${reference.line}  ${reference.text}`)
+  })
 
-  if (!fs.existsSync(srcDir)) {
-    console.log('  \x1b[33m⚠\x1b[0m  No src/ directory found. Skipping code cleanup.')
+  if (references.length === 0) {
+    console.log('  \x1b[32m✓\x1b[0m  No references found in your code.')
   } else {
-    const files = findSourceFiles(srcDir)
-    const modified = []
-
-    for (const filePath of files) {
-      const result = processFile(filePath)
-      if (result !== null) {
-        fs.writeFileSync(filePath, result, 'utf-8')
-        const rel = path.relative(projectDir, filePath)
-        modified.push(rel)
-        console.log(`  \x1b[32m✓\x1b[0m  Cleaned: ${rel}`)
-      }
-    }
-
-    if (modified.length === 0) {
-      console.log('  \x1b[32m✓\x1b[0m  No references found in source files.')
-    } else {
-      console.log(`  \x1b[32m✓\x1b[0m  ${modified.length} file(s) cleaned.`)
-    }
+    console.log('  References to remove by hand (this script does not edit your code):')
+    for (const reference of references) console.log(`    ${reference}`)
   }
-
   console.log('')
 
-  // ── Step 2: Remove the package ──
-  console.log('  \x1b[36m[2/3]\x1b[0m Removing package...')
-  const removeCmd = pm === 'npm' ? 'npm uninstall' : `${pm} remove`
-  const failures = []
-  if (!run(`${removeCmd} ${PACKAGE_NAME}`, projectDir)) {
-    failures.push(`${removeCmd} ${PACKAGE_NAME}`)
+  if (!write) {
+    console.log('  With --write, once your code no longer imports the package, this runs:')
+    console.log(`    ${removeCmd}`)
+    console.log(`    ${importmapCmd}`)
+    console.log('')
+    console.log('  \x1b[33mDry run. Nothing was changed.\x1b[0m')
+    console.log('')
+    printLeftovers()
+    return 0
   }
 
-  console.log('')
-
-  // ── Step 3: Regenerate importmap ──
-  console.log('  \x1b[36m[3/3]\x1b[0m Regenerating importmap...')
-  const importmapCmd = pm === 'npm' ? 'npx' : pm === 'yarn' ? 'yarn' : pm
-  if (!run(`${importmapCmd} generate:importmap`, projectDir)) {
-    failures.push(`${importmapCmd} generate:importmap`)
+  if (blocked) {
+    console.log('  \x1b[31m✗ Package kept: your code still imports it. Nothing was changed.\x1b[0m')
+    console.log('')
+    return 1
   }
 
+  const failures = [removeCmd, importmapCmd].filter((cmd) => !run(cmd, projectDir))
   console.log('')
 
-  // ── Done ──
   if (failures.length > 0) {
     console.log('  \x1b[31m✗ Uninstall incomplete.\x1b[0m')
     console.log('  The following command(s) failed — finish them by hand:')
@@ -357,10 +246,7 @@ function main() {
 
   console.log('  \x1b[32m✓ Uninstall complete!\x1b[0m')
   console.log('')
-  for (const line of leftoverNotice()) {
-    console.log(line === '' ? '' : `  ${line}`)
-  }
-  console.log('')
+  printLeftovers()
   return 0
 }
 
@@ -379,5 +265,5 @@ function isDirectRun() {
 }
 
 if (isDirectRun()) {
-  process.exitCode = main()
+  process.exitCode = main(process.argv.slice(2))
 }

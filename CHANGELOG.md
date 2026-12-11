@@ -23,6 +23,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The uninstall script no longer edits your code.** Rewriting it by text search could leave a config
+  that no longer parsed, or delete a `return`. `seo-analyzer-uninstall` is now a dry run that lists the
+  references by file and line; `--write` removes the package only once nothing imports it, and the import
+  map is regenerated with `run generate:importmap`.
 - **Automatic redirects follow publication.** A 301 is created only once a published slug change has
   succeeded — not on a draft save, an autosave or a refused save. It uses `collectionRoutes`
   (`/posts/old` → `/posts/new`), removes the rule that would loop back and re-points older rules so

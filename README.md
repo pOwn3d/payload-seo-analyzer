@@ -474,12 +474,16 @@ Node 18 is not supported from 2.0.0 on. CI runs the suite on Node 20 and 22.
 ## Uninstall
 
 ```bash
-npx seo-analyzer-uninstall
+npx seo-analyzer-uninstall           # dry run: lists what to remove, changes nothing
+npx seo-analyzer-uninstall --write   # removes the package and regenerates the import map
 ```
 
-The script runs three steps: it removes the package's imports and `seoAnalyzerPlugin(...)` calls from
-your source files, runs the removal command for your package manager, then regenerates the import map.
-It exits with code `1` and lists the failing commands if either of the last two did not complete.
+The script **never edits your source files**. It lists, with file and line, everything that still refers
+to the package — imports, component paths, and the lines using what they import — so you can remove it by
+hand. `--write` keeps the package as long as your code imports it. Once it no longer does, it runs the
+removal command of your package manager, then `<package manager> run generate:importmap` (your
+`package.json` needs that script, as Payload's templates have). It exits with code `1` when the package
+was kept or a command failed.
 
 **It never touches your database**, and it prints what is left behind:
 
