@@ -60,6 +60,13 @@ function cappedText(value: unknown): string | undefined {
 export function createSeoLogsHandler(seoLogsSecret?: string): PayloadHandler {
   // Rate limiter for POST: 30 requests per 60 seconds per caller (user, else IP)
   const postLimiter = createRateLimiter(30, 60_000)
+  // Refused calls have their own bucket: they must not use up the one real hits need.
+  const refusedLimiter = createRateLimiter(30, 60_000)
+  const tooMany = () => Response.json({ error: 'Too Many Requests. Please try again later.' }, { status: 429 })
+  const refused = (req: { headers: Headers }) =>
+    refusedLimiter.check(rateLimitKey(req))
+      ? Response.json({ error: 'Unauthorized' }, { status: 401 })
+      : tooMany()
 
   return async (req) => {
     const method = req.method?.toUpperCase()
@@ -67,28 +74,14 @@ export function createSeoLogsHandler(seoLogsSecret?: string): PayloadHandler {
     // POST: Log a hit (requires the secret header, or an SEO-admin session)
     if (method === 'POST') {
       try {
-        // Rate limit POST requests. The bucket is keyed by the authenticated user when
-        // there is one: keyed by IP alone, a caller varying X-Forwarded-For (which the
-        // client controls) got a fresh bucket on every request and never hit the limit.
-        if (!postLimiter.check(rateLimitKey(req))) {
-          return Response.json(
-            { error: 'Too Many Requests. Please try again later.' },
-            { status: 429 },
-          )
-        }
-
         // Auth check: secret header OR SEO-admin session
         if (seoLogsSecret) {
           const headerSecret = req.headers.get('x-seo-secret')
-          if (!headerSecret) {
-            return Response.json({ error: 'Unauthorized' }, { status: 401 })
-          }
+          if (!headerSecret) return refused(req)
           // Timing-safe comparison to prevent timing attacks. `safeEqual` compares
           // BYTE lengths, not code-unit lengths: a non-ASCII secret made the previous
           // check pass the length test and then throw inside timingSafeEqual.
-          if (!safeEqual(headerSecret, seoLogsSecret)) {
-            return Response.json({ error: 'Unauthorized' }, { status: 401 })
-          }
+          if (!safeEqual(headerSecret, seoLogsSecret)) return refused(req)
         } else {
           // No secret configured — require an SEO ADMIN, not merely a panel session.
           // This POST writes `seo-logs`, whose collection ACL is `create: isSeoAdminRequest`,
@@ -96,16 +89,19 @@ export function createSeoLogsHandler(seoLogsSecret?: string): PayloadHandler {
           // let every editor/author/viewer write rows the collection refuses them, and
           // contradicted the option's own contract ("POST requires authenticated admin user").
           // Hosts that want anonymous 404 middleware to log must set `seoLogsSecret`.
-          if (!(await isAdmin(req))) {
-            return Response.json({ error: 'Unauthorized' }, { status: 401 })
-          }
+          if (!(await isAdmin(req))) return refused(req)
         }
+
+        // The bucket is keyed by the authenticated user when there is one: keyed by IP alone,
+        // a caller varying X-Forwarded-For got a fresh bucket on every request.
+        if (!postLimiter.check(rateLimitKey(req))) return tooMany()
 
         const body = await parseJsonBody(req)
 
         const url = typeof body.url === 'string' ? body.url.trim() : undefined
         const type = typeof body.type === 'string' ? body.type.trim() : '404'
-        const referrer = cappedText(body.referrer)
+        // Query strings and fragments can carry tokens and personal data: not kept.
+        const referrer = cappedText(typeof body.referrer === 'string' ? body.referrer.split(/[?#]/)[0] : undefined)
         const userAgent = cappedText(body.userAgent)
 
         if (!url) {

@@ -33,6 +33,10 @@ Two endpoint families, two rationales:
 
 > For maximum hardening, `SEO_STRICT_READ_ACCESS=1` switches these reads to `overrideAccess: false, user: req.user` (collection and field-level ACL), and an unreadable document is refused — validate, generate, breadcrumb, schema-generator, ai-rewrite, ai-optimize, ai-optimize-bulk, ai-content-brief and content-grade. It **degrades** the analysis when the host hides fields from the user, so it is not enabled by default.
 
+## Cross-origin writes
+
+Every non-`GET` endpoint of the plugin goes through `helpers/sameOrigin.ts`: a request carrying a session cookie and no explicit credentials must come from the same origin, or from an origin listed in `csrf` / `serverURL`.
+
 ## Open redirect
 
 `helpers/redirectSafety.ts` validates every redirect `to`/`from`: it rejects `//evil.com`, `/\evil.com`, dangerous schemes (`javascript:`, `data:`, …) and CRLF. Applied in the redirect endpoints, the auto-redirect hook, **and** as a field-level `validate` on the `seo-redirects` collection (covering direct admin-UI edits).
@@ -53,6 +57,8 @@ The auto-redirect hook treats the new **slug** with `normalizeFromPath`, never `
   - covers 0/8, 10/8, 127/8, 100.64/10 (CGNAT), 169.254/16, 172.16/12, 192.0.0/24, 192.168/16, 198.18/15, 224/4 and 240/4, plus `::`, `::1`, `fc00::/7`, `fe80::/10`, `ff00::/8`;
   - allows only ports 80/443 and the http/https schemes (no internal port scanning);
   - anti-DNS-rebinding checks **every** address returned by `dns.lookup(host, { all: true })`, not just the first.
+  - the connection itself resolves through the same check (`vettedHead`), so the address dialled is the address vetted;
+  - for IPv6 only global unicast (`2000::/3`) counts as public.
 
 ## Secrets
 

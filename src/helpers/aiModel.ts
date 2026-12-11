@@ -18,7 +18,7 @@ export function aiModel(): string {
 const MAX_OUTPUT_TOKENS = 16_000
 
 /** Why there is no usable answer: cut off, declined, unreadable, or the API call failed. */
-export type AiFailureReason = 'truncated' | 'refusal' | 'invalid' | 'error'
+export type AiFailureReason = 'truncated' | 'refusal' | 'invalid' | 'error' | 'quota'
 
 export class AiFailure extends Error {
   constructor(
@@ -35,12 +35,26 @@ export const AI_FAILURE_MESSAGES: Record<AiFailureReason, string> = {
   refusal: 'The model declined to answer.',
   invalid: 'The model did not return a usable answer.',
   error: 'The AI request failed.',
+  quota: 'The daily limit of AI requests is reached (SEO_AI_DAILY_LIMIT).',
 }
 
 export const aiFailureReason = (error: unknown): AiFailureReason =>
   error instanceof AiFailure ? error.reason : 'error'
 
 const TRUNCATING_STOP_REASONS = new Set(['max_tokens', 'model_context_window_exceeded'])
+
+const DEFAULT_DAILY_LIMIT = 500
+let usage = { day: '', calls: 0 }
+
+/** Count one model call against `SEO_AI_DAILY_LIMIT` (per server process, per UTC day). */
+function takeFromDailyQuota(): void {
+  const configured = Number(process.env.SEO_AI_DAILY_LIMIT || NaN)
+  const limit = Number.isFinite(configured) && configured >= 0 ? configured : DEFAULT_DAILY_LIMIT
+  const day = new Date().toISOString().slice(0, 10)
+  if (usage.day !== day) usage = { day, calls: 0 }
+  if (usage.calls >= limit) throw new AiFailure('quota')
+  usage.calls++
+}
 
 /**
  * Send one message and return the answer text. Throws `AiFailure` rather than returning a partial
@@ -52,6 +66,7 @@ export async function askClaude(opts: {
   system: string
   content: string | Array<Record<string, unknown>>
 }): Promise<string> {
+  takeFromDailyQuota()
   const response = await fetchWithRetry('https://api.anthropic.com/v1/messages', {
     method: 'POST',
     headers: {

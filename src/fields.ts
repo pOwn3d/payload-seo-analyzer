@@ -3,8 +3,12 @@
  * Includes: focusKeyword, focusKeywords array, isCornerstone, and the SeoAnalyzer UI.
  */
 
-import type { Field } from 'payload'
+import type { Field, PayloadRequest } from 'payload'
+import { isSeoPanelUser } from './helpers/isAdmin.js'
 import type { SeoAnalysisLocaleOptions } from './hooks/useSeoLocale.js'
+
+/** The targeted keywords are editorial data: not served to visitors by the API. */
+const keywordAccess = { read: ({ req }: { req: PayloadRequest }) => isSeoPanelUser(req) }
 
 /**
  * @param options - `locale` and `localeMapping` from the plugin config, forwarded
@@ -35,6 +39,7 @@ export function seoFields(options: SeoAnalysisLocaleOptions = {}): Field[] {
     {
       name: 'focusKeyword',
       type: 'text',
+      access: keywordAccess,
       label: { en: 'Primary SEO keyword', fr: 'Mot-clé SEO principal' },
       admin: {
         position: 'sidebar',
@@ -60,6 +65,7 @@ export function seoFields(options: SeoAnalysisLocaleOptions = {}): Field[] {
         {
           name: 'focusKeywords',
           type: 'array',
+          access: keywordAccess,
           maxRows: 3,
           admin: {
             description: {

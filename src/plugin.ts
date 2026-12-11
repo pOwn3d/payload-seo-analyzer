@@ -100,6 +100,7 @@ import { createRetentionPurgeHandler, createRetentionStatusHandler } from './end
 import { createAlertsDigestHandler, createAlertsRunHandler } from './endpoints/alerts.js'
 import { resolveGscSiteUrl } from './helpers/gscClient.js'
 import { createGenerateHandler } from './endpoints/generate.js'
+import { sameOriginWrites } from './helpers/sameOrigin.js'
 import { seoTranslations } from './translations.js'
 import { registerDashboardTranslations } from './dashboard-i18n.js'
 import { createRateLimiter, rateLimitKey } from './rateLimiter.js'
@@ -867,7 +868,10 @@ export const seoAnalyzerPlugin =
 
     config.endpoints = [
       ...(config.endpoints || []),
-      ...pluginEndpoints,
+      // Every write goes through the same origin check, in one place.
+      ...pluginEndpoints.map((endpoint) =>
+        endpoint.method === 'get' ? endpoint : { ...endpoint, handler: sameOriginWrites(endpoint.handler) },
+      ),
     ]
 
     // 3. Add admin views + nav link (conditionally based on features)

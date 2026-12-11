@@ -85,7 +85,7 @@ describe('gsc/disconnect', () => {
     expect((await post('gsc/disconnect', {}, editor)).status).toBe(403)
     expect((await stored()).refreshTokenEnc).toBe('encrypted')
 
-    expect((await post('gsc/disconnect', {}, admin)).body).toEqual({ disconnected: true })
+    expect((await post('gsc/disconnect', {}, admin)).body).toEqual({ disconnected: true, revoked: false })
     expect((await stored()).refreshTokenEnc).toBeFalsy()
     expect((await stored()).connectedEmail).toBeFalsy()
   })

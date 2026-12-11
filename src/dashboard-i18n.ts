@@ -534,6 +534,7 @@ export interface DashboardTranslations {
     aiFailureRefusal: string
     aiFailureInvalid: string
     aiFailureError: string
+    aiFailureQuota: string
     applySaveHint: string
     noMetaChange: string
   }
@@ -1156,6 +1157,7 @@ const fr: DashboardTranslations = {
     aiFailureRefusal: 'L\'IA a refusé de répondre',
     aiFailureInvalid: 'Réponse de l\'IA illisible',
     aiFailureError: 'Appel à l\'IA en échec',
+    aiFailureQuota: 'Limite quotidienne d\'appels à l\'IA atteinte',
     applySaveHint: 'Champs remplis — pensez à enregistrer le document.',
     noMetaChange: 'Aucun changement proposé.',
   },
@@ -1778,6 +1780,7 @@ const en: DashboardTranslations = {
     aiFailureRefusal: 'The AI declined to answer',
     aiFailureInvalid: 'The AI answer was unreadable',
     aiFailureError: 'The AI request failed',
+    aiFailureQuota: 'Daily AI request limit reached',
     applySaveHint: 'Fields filled — remember to save the document.',
     noMetaChange: 'No changes proposed.',
   },

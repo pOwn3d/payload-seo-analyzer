@@ -814,7 +814,7 @@ describe('SEO-11 — visitor-supplied log fields are length-capped', () => {
       makeLogsReq(
         {
           url: '/page-absente',
-          referrer: 'https://evil.example/?p=' + 'A'.repeat(200_000),
+          referrer: 'https://evil.example/' + 'A'.repeat(200_000),
           userAgent: 'B'.repeat(200_000),
         },
         create,
@@ -829,7 +829,7 @@ describe('SEO-11 — visitor-supplied log fields are length-capped', () => {
 
   it('leaves a normal referrer and user agent untouched', async () => {
     const create = vi.fn(async () => ({ id: '1' }))
-    const referrer = 'https://www.google.com/search?q=consilioweb'
+    const referrer = 'https://www.google.com/search'
     const userAgent =
       'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36'
 

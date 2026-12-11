@@ -225,11 +225,13 @@ export async function deliverAlertDigest(
 
   if (cfg.webhookUrl) {
     try {
-      await fetch(cfg.webhookUrl, {
+      const response = await fetch(cfg.webhookUrl, {
+        signal: AbortSignal.timeout(10_000),
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ type: 'seo-alert-digest', siteUrl, digest }),
       })
+      if (!response.ok) throw new Error(`HTTP ${response.status}`)
       channels.webhook = true
     } catch (e) {
       payload.logger.warn(`[seo] alerts: webhook delivery failed: ${e instanceof Error ? e.message : 'error'}`)
@@ -253,7 +255,8 @@ export async function deliverAlertDigest(
   }
 
   const sent = channels.webhook || channels.email
-  return { sent, reason: sent ? undefined : 'no_channel_configured', channels }
+  const configured = !!cfg.webhookUrl || cfg.emails.length > 0
+  return { sent, reason: sent ? undefined : configured ? 'delivery_failed' : 'no_channel_configured', channels }
 }
 
 // ---------------------------------------------------------------------------

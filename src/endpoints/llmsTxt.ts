@@ -11,6 +11,7 @@
  * Public, read-only (like robots.txt / sitemap.xml).
  */
 
+import { isNoindex } from '../helpers/buildMetadata.js'
 import type { PayloadHandler } from 'payload'
 import { buildDocPath } from '../helpers/docUrl.js'
 import type { SeoConfig } from '../types.js'
@@ -115,7 +116,7 @@ export function createLlmsTxtHandler(
           collections: targetCollections,
           depth: 0,
           maxDocs: Number(process.env.SEO_FETCH_MAX_DOCS) || 1000,
-          select: { title: true, slug: true, meta: true, noindex: true, _status: true },
+          select: { title: true, slug: true, meta: true, noindex: true, robots: true, _status: true },
           strict: true,
         })
 
@@ -126,7 +127,7 @@ export function createLlmsTxtHandler(
           const d = doc as any
           // Skip drafts / explicitly non-indexed docs.
           if (d._status && d._status !== 'published') continue
-          if (d.noindex === true || d?.meta?.noindex === true) continue
+          if (isNoindex(d)) continue
           const slug: string = (d.slug as string) || ''
           if (!slug) continue
           const path = buildDocPath(slug, sourceSlug, seoConfig?.collectionRoutes)

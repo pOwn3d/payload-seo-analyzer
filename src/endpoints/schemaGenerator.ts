@@ -12,6 +12,7 @@
 import type { PayloadHandler } from 'payload'
 import { readAccessOpts } from '../helpers/readAccess.js'
 import { buildJsonLd, SCHEMA_TYPES, type SchemaType } from '../helpers/buildSchema.js'
+import { serializeJsonLd } from '../helpers/serializeJsonLd.js'
 import { isSeoPanelUser } from '../helpers/isAdmin.js'
 
 export function createSchemaGeneratorHandler(targetCollections?: string[]): PayloadHandler {
@@ -58,7 +59,7 @@ export function createSchemaGeneratorHandler(targetCollections?: string[]): Payl
       return Response.json({
         type,
         jsonLd,
-        html: `<script type="application/ld+json">${JSON.stringify(jsonLd, null, 2)}</script>`,
+        html: `<script type="application/ld+json">${serializeJsonLd(jsonLd, 2)}</script>`,
       })
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Internal server error'

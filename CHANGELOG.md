@@ -16,6 +16,26 @@ Payload's own packages already refused them. Release this as a major version.
 
 ### Security
 
+- Writes authenticated by the session cookie must come from the site itself. An admin served from
+  another origin must be listed in Payload's `csrf` (or be the `serverURL`).
+- The `html` returned by `/schema-generator` and the schema builder's script tag are escaped like
+  `renderJsonLdScript`.
+- Stricter checks on the addresses the server calls (external link checker, AI alt text), and a size
+  limit applied while an image downloads. A redirect from the media to another origin now needs
+  `SEO_MEDIA_ORIGIN`.
+- `focusKeyword` and `focusKeywords` are no longer returned by the API to visitors.
+- `sitemap-images.xml` and `sitemap-video.xml` list only media an anonymous visitor can read: a
+  collection without public read access contributes none (a warning is logged).
+- `sitemap*.xml` and `llms.txt` leave out pages whose `robots` field says `noindex`.
+- `POST /seo-logs` stores the referrer without query string or fragment, and refused calls no longer
+  use up the allowance of accepted ones.
+- AI calls are capped per day (`SEO_AI_DAILY_LIMIT`, 500 by default, per server process), and
+  `/indexation-audit` stops at `SEO_FETCH_MAX_DOCS` and says so.
+- An alert webhook answering an error is no longer counted as sent, and times out after 10 seconds.
+- A Search Console connection must be finished within 10 minutes; disconnecting also revokes the
+  access at Google, and the callback works on the Payload versions that hide the session on the way
+  back from Google.
+- `seo-rank-history` is writable by SEO administrators, like the other SEO collections.
 - **The collection's `access.admin` is now evaluated** by the plugin's endpoints, admin views and
   collections, as Payload does for its own panel.
 - **The role fallback depends on the declared fields, not on the value.** It applies only to a

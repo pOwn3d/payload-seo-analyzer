@@ -17,6 +17,7 @@
  * concurrent curls meant N full corpus scans. The cached document is identical for every
  * anonymous caller, so the shared entry is neither an oracle nor a cross-user leak.
  */
+import { isNoindex } from '../helpers/buildMetadata.js'
 import type { Payload, PayloadHandler } from 'payload'
 import { buildDocPath } from '../helpers/docUrl.js'
 import { seoCache } from '../cache.js'
@@ -93,6 +94,8 @@ async function eachPublishedDoc(
   collections: string[],
   depth: number,
   onDoc: (doc: Record<string, unknown>, collection: string) => void,
+  // Read as an anonymous visitor: field and collection access rules then decide what is listed.
+  { asVisitor = false }: { asVisitor?: boolean } = {},
 ): Promise<void> {
   const BATCH = Math.min(100, Math.max(1, parseInt(process.env.SEO_SITEMAP_BATCH_SIZE || '50', 10) || 50))
   const MAX = Math.max(1, parseInt(process.env.SEO_SITEMAP_MAX_DOCS || '5000', 10) || 5000)
@@ -103,7 +106,14 @@ async function eachPublishedDoc(
     let page = 1
     let hasMore = true
     while (hasMore) {
-      const res = await payload.find({ collection, limit: BATCH, page, depth, overrideAccess: true })
+      let res
+      try {
+        res = await payload.find({ collection, limit: BATCH, page, depth, overrideAccess: !asVisitor })
+      } catch (error) {
+        if (!asVisitor || (error as { status?: number }).status !== 403) throw error
+        payload.logger.warn(`[seo] media sitemap: "${collection}" is not publicly readable, so none of its media is listed.`)
+        break
+      }
       for (const doc of res.docs as Record<string, unknown>[]) {
         // EVERY document read counts against the cap, filtered ones included — the cap
         // bounds the WORK this anonymous endpoint does, not the size of its output.
@@ -116,7 +126,7 @@ async function eachPublishedDoc(
         if (doc._status === 'draft') continue
         // Same noindex filter as sitemap.xml / llms.txt: news, image and video
         // sitemaps are public too.
-        if (doc.noindex === true || (doc.meta as Record<string, unknown> | undefined)?.noindex === true) continue
+        if (isNoindex(doc)) continue
         onDoc(doc, collection)
       }
       hasMore = res.hasNextPage
@@ -200,7 +210,7 @@ export function createImageSitemapHandler(targetCollections: string[], seoConfig
             .map((u) => `    <image:image><image:loc>${escapeXml(u)}</image:loc></image:image>`)
             .join('\n')
           entries.push(`  <url>\n    <loc>${escapeXml(loc)}</loc>\n${imgs}\n  </url>`)
-        })
+        }, { asVisitor: true })
 
         const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">\n${entries.join('\n')}\n</urlset>`
         return xml
@@ -252,7 +262,7 @@ export function createVideoSitemapHandler(targetCollections: string[], seoConfig
             )
             .join('\n')
           entries.push(`  <url>\n    <loc>${escapeXml(loc)}</loc>\n${videos}\n  </url>`)
-        })
+        }, { asVisitor: true })
 
         const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:video="http://www.google.com/schemas/sitemap-video/1.1">\n${entries.join('\n')}\n</urlset>`
         return xml

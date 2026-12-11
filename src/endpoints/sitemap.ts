@@ -4,6 +4,7 @@
  * across all target collections, respecting seo-settings configuration.
  */
 
+import { isNoindex } from '../helpers/buildMetadata.js'
 import type { Payload, PayloadHandler } from 'payload'
 import type { SeoConfig } from '../types.js'
 import { buildDocPath } from '../helpers/docUrl.js'
@@ -94,7 +95,7 @@ export function createSitemapHandler(
       // PUBLIC, anonymous endpoint built with overrideAccess: true — without this filter
       // it published the URLs of noindex pages (post-purchase thank-you, private pricing,
       // test landing pages) and contradicted /llms.txt, which already honours the flag.
-      if (doc.noindex === true || doc?.meta?.noindex === true) continue
+      if (isNoindex(doc)) continue
 
       const slug: string = doc.slug || ''
 

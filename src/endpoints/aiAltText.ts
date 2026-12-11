@@ -21,6 +21,8 @@ import { AI_FAILURE_MESSAGES, AiFailure, aiFailureReason, aiModel, askClaude } f
 
 const ALT_MAX = 125
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024 // 5 MB
+const MAX_CONTEXT_CHARS = 300
+const MAX_IMAGE_REDIRECTS = 3
 
 const SUPPORTED_MIME: Record<string, string> = {
   'image/jpeg': 'image/jpeg',
@@ -31,6 +33,34 @@ const SUPPORTED_MIME: Record<string, string> = {
 }
 
 import { isSeoAdminRequest as isAdmin } from '../helpers/isAdmin.js'
+
+/**
+ * Download the image, each redirect hop checked against the same origins and the size limit
+ * applied while reading. Returns null when the image is too large.
+ */
+async function downloadImage(url: string, siteUrl: string | undefined): Promise<Buffer | null> {
+  let current = url
+  for (let hop = 0; hop <= MAX_IMAGE_REDIRECTS; hop++) {
+    const response = await fetch(current, { redirect: 'manual', signal: AbortSignal.timeout(15_000) })
+    const location = response.status >= 300 && response.status < 400 && response.headers.get('location')
+    if (location) {
+      const next = resolveImageUrl({ url: new URL(location, current).toString() }, siteUrl)
+      if (!next) throw new Error('redirected outside the allowed origins')
+      current = next
+      continue
+    }
+    if (!response.ok) throw new Error(`fetch ${response.status}`)
+    const chunks: Uint8Array[] = []
+    let size = 0
+    for await (const chunk of response.body ?? []) {
+      size += chunk.byteLength
+      if (size > MAX_IMAGE_BYTES) return null // leaving the loop cancels the stream
+      chunks.push(chunk)
+    }
+    return Buffer.concat(chunks)
+  }
+  throw new Error('too many redirects')
+}
 
 /** Resolve an absolute, SSRF-checked image URL from a media doc. Returns null if not allowed. */
 function resolveImageUrl(media: Record<string, unknown>, siteUrl: string | undefined): string | null {
@@ -210,10 +240,8 @@ export function createAiAltTextHandler(uploadsCollection: string, seoConfig?: Se
       // Fetch the image bytes server-side (SSRF-checked above) and base64-encode for the API.
       let base64: string
       try {
-        const imgResp = await fetch(imageUrl)
-        if (!imgResp.ok) throw new Error(`fetch ${imgResp.status}`)
-        const buf = Buffer.from(await imgResp.arrayBuffer())
-        if (buf.byteLength > MAX_IMAGE_BYTES) {
+        const buf = await downloadImage(imageUrl, siteUrl)
+        if (!buf) {
           return Response.json({ error: 'Image too large for vision (max 5 MB).' }, { status: 413 })
         }
         base64 = buf.toString('base64')
@@ -228,7 +256,7 @@ export function createAiAltTextHandler(uploadsCollection: string, seoConfig?: Se
       try {
         alt = await generateAltText(apiKey, model, base64, mediaType, language, {
           filename: (media.filename as string) || '',
-          title: typeof body.context === 'string' ? body.context : undefined,
+          title: typeof body.context === 'string' ? body.context.slice(0, MAX_CONTEXT_CHARS) : undefined,
         })
       } catch (e) {
         req.payload.logger.error(`[seo] ai-alt-text Claude error: ${e instanceof Error ? e.message : 'unknown'}`)

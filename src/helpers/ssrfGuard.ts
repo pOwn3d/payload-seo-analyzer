@@ -15,6 +15,9 @@
  * re-checked with the IPv4 rules.
  */
 import { promises as dns } from 'dns'
+import { request as httpRequest } from 'http'
+import { request as httpsRequest } from 'https'
+import type { LookupFunction } from 'net'
 
 /** Ports the checker is allowed to reach — anything else is internal-service scanning. */
 const ALLOWED_PORTS = new Set(['', '80', '443'])
@@ -128,12 +131,10 @@ export function isPrivateIP(rawIp: string): boolean {
   const mapped = embeddedIPv4(g)
   if (mapped) return isPrivateIPv4(mapped[0], mapped[1], mapped[2], mapped[3])
 
-  if (g.every((x) => x === 0)) return true                               // :: unspecified
-  if (g.slice(0, 7).every((x) => x === 0) && g[7] === 1) return true     // ::1 loopback
-  if ((g[0] & 0xfe00) === 0xfc00) return true                            // fc00::/7 unique-local
-  if ((g[0] & 0xffc0) === 0xfe80) return true                            // fe80::/10 link-local
-  if ((g[0] & 0xff00) === 0xff00) return true                            // ff00::/8 multicast
-  return false
+  // Only global unicast (2000::/3) is public: loopback, unique-local, link-local, site-local,
+  // multicast and local-use translation prefixes all live outside it.
+  if ((g[0] & 0xe000) !== 0x2000) return true
+  return g[0] === 0x2001 && g[1] === 0x0db8                               // documentation prefix
 }
 
 /** Hostname-level checks: localhost aliases, raw IP literals, non-web ports. */
@@ -185,4 +186,39 @@ export async function isUrlBlocked(url: string): Promise<boolean> {
     return true
   }
   return false
+}
+
+export const BLOCKED_ADDRESS = 'ERR_BLOCKED_ADDRESS'
+
+/** DNS lookup of the connection itself: the address dialled is the address vetted. */
+const vettedLookup: LookupFunction = (hostname, options, callback) => {
+  dns.lookup(hostname, { all: true }).then(
+    (addresses) => {
+      if (!addresses.length || addresses.some((a) => isPrivateIP(a.address))) {
+        callback(Object.assign(new Error('Blocked address'), { code: BLOCKED_ADDRESS }), '', 4)
+      } else if (options.all) {
+        callback(null, addresses)
+      } else {
+        callback(null, addresses[0].address, addresses[0].family)
+      }
+    },
+    (error: NodeJS.ErrnoException) => callback(error, '', 4),
+  )
+}
+
+/** One HEAD request, redirects left to the caller. Check the URL with `isUrlBlocked` first. */
+export function vettedHead(
+  url: string,
+  { signal, headers }: { signal: AbortSignal; headers: Record<string, string> },
+): Promise<{ status: number; location?: string }> {
+  return new Promise((resolve, reject) => {
+    const send = url.startsWith('https:') ? httpsRequest : httpRequest
+    // `agent: false`: never reuse a pooled socket another caller connected without the check.
+    const request = send(url, { method: 'HEAD', agent: false, lookup: vettedLookup, signal, headers }, (response) => {
+      response.resume()
+      resolve({ status: response.statusCode ?? 0, location: response.headers.location })
+    })
+    request.on('error', reject)
+    request.end()
+  })
 }

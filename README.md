@@ -293,6 +293,7 @@ analyzer sidebar, the `validate` endpoint and the meta fields are always active.
 | `NEXT_PUBLIC_SERVER_URL` | — | Fallback base URL when `siteUrl` is not set (`PAYLOAD_PUBLIC_SERVER_URL` is tried next). |
 | `ANTHROPIC_API_KEY` | — | Enables the AI assists; without it they fall back to heuristics or return an error. |
 | `SEO_AI_MODEL` | `claude-sonnet-5-5` | Model used by `/ai-optimize`, `/ai-optimize-bulk`, `/ai-rewrite`, `/ai-content-brief` and `/ai-alt-text`. `/ai-generate` is purely heuristic and does not read it. A cut-off, declined or unreadable answer is never written: see [AI answers](#ai-answers). |
+| `SEO_AI_DAILY_LIMIT` | `500` | AI requests per day and per server process; `0` turns them off. |
 | `SEO_MEDIA_ORIGIN` | — | Extra origin the AI alt-text endpoint may fetch images from, alongside `siteUrl`. |
 | `SEO_REQUIRE_ADMIN_ROLE` | — | `1` disables the fail-open in `isSeoAdmin`, requiring an explicit `admin` role. |
 | `SEO_ADMIN_USER_COLLECTIONS` | `config.admin.user` | Comma-separated collection slugs accepted as admin-panel users. Only needed if several collections may reach the panel. |
@@ -371,7 +372,7 @@ config, since Payload exposes a REST API for every collection.
 | `GET` | `/robots.txt` | Public | Generated `robots.txt`. |
 | `POST` | `/robots.txt` | SEO admin | Saves custom robots rules into `seo-settings`. |
 | `GET` | `/sitemap.xml` | Public | Main sitemap. |
-| `GET` | `/sitemap-news.xml` `/sitemap-images.xml` `/sitemap-video.xml` | Public | Specialised sitemaps. |
+| `GET` | `/sitemap-news.xml` `/sitemap-images.xml` `/sitemap-video.xml` | Public | Specialised sitemaps. Images and videos are those an anonymous visitor can read. |
 | `GET` | `/llms.txt` | Public | AI-discoverability file; 404 unless `SEO_LLMS_TXT=1`. |
 
 **Drafts and locales.** What the plugin writes to your documents (`/apply-fields`, `/ai-optimize-bulk`,
