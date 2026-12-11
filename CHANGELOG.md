@@ -5,11 +5,11 @@ All notable changes to `@consilioweb/payload-seo-analyzer` will be documented in
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [5.0.0] - 2026-12-11
 
 **Breaking: narrower requirements.** React 18, Next.js 15.0, 15.1, 15.5 and 16.0 to 16.1 (and the
 releases of 15.2 to 15.4 below 15.2.9, 15.3.9 and 15.4.11) are no longer declared as supported.
-Payload's own packages already refused them. Release this as a major version.
+Payload's own packages already refused them.
 
 **Check before upgrading:** on a users collection that declares a `role` or `roles` field, give the
 `admin` value to the accounts that must stay SEO administrators; an empty field no longer counts.
@@ -1580,6 +1580,7 @@ Four premium-tier features that close the gaps vs Yoast Premium / RankMath Pro.
 - Content freshness tracking
 - Uninstall script (`npx seo-analyzer-uninstall`)
 
+[5.0.0]: https://github.com/pOwn3d/payload-seo-analyzer/compare/v4.2.2...v5.0.0
 [4.2.2]: https://github.com/pOwn3d/payload-seo-analyzer/compare/v4.2.1...v4.2.2
 [4.2.1]: https://github.com/pOwn3d/payload-seo-analyzer/compare/v4.2.0...v4.2.1
 [4.2.0]: https://github.com/pOwn3d/payload-seo-analyzer/compare/v4.1.0...v4.2.0
