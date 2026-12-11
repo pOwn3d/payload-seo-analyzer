@@ -62,7 +62,7 @@
     "test:e2e:ui:setup": "cd e2e/ui && npm run pack:plugin && npx playwright install chromium",
     "test:e2e:ui": "cd e2e/ui && npm run test:e2e",
     "typecheck": "tsc --noEmit",
-    "prepublishOnly": "npm run typecheck && npm run test && npm run build"
+    "prepublishOnly": "npm run typecheck && npm run build && npm run test"
   },
   "keywords": [
     "seo",

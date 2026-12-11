@@ -14,8 +14,9 @@ const guard = join(root, 'scripts', 'verify-release-tag.mjs')
 describe('release tag guard', () => {
   let repo
 
-  const git = (...args) =>
-    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.test', ...args], { cwd: repo, stdio: 'pipe' })
+  // The throwaway commits must not depend on the developer's signing setup.
+  const identity = ['user.name=t', 'user.email=t@example.test', 'commit.gpgsign=false'].flatMap((c) => ['-c', c])
+  const git = (...args) => execFileSync('git', [...identity, ...args], { cwd: repo, stdio: 'pipe' })
 
   const check = (tag) =>
     spawnSync(process.execPath, [guard, tag, 'main'], { cwd: repo, encoding: 'utf8' })
@@ -49,6 +50,24 @@ describe('release tag guard', () => {
 
     expect(result.status).toBe(1)
     expect(result.stderr).toMatch(/not on main/)
+  })
+})
+
+describe('publication chain', () => {
+  // The admin view tests import the package by its own name, which resolves to dist/.
+  const buildsFirst = (commands) => {
+    expect(commands).toContain('build')
+    expect(commands.indexOf('build')).toBeLessThan(commands.indexOf('test'))
+  }
+
+  it('builds before testing in the publish job', () => {
+    const ci = readFileSync(join(root, '.github', 'workflows', 'ci.yml'), 'utf8')
+    const publish = ci.split(/^  publish:$/m)[1]
+    buildsFirst([...publish.matchAll(/^      - run: pnpm (\S+)$/gm)].map(([, command]) => command))
+  })
+
+  it('builds before testing in prepublishOnly', () => {
+    buildsFirst([...manifest.scripts.prepublishOnly.matchAll(/npm run (\S+)/g)].map(([, command]) => command))
   })
 })
 

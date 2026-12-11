@@ -31,6 +31,7 @@ and IndexNow are opt-in and use your own credentials.
 - [Requirements](#requirements)
 - [Uninstall](#uninstall)
 - [Database and updates](#database-and-updates)
+- [Migration to 5.0](#migration-to-50)
 - [Migration to 4.0](#migration-to-40)
 - [Migration to 3.0](#migration-to-30)
 - [Migration to 2.0](#migration-to-20)
@@ -452,7 +453,7 @@ Created by the plugin, only when the matching feature is on.
 | `seo-performance` | Imported Search Console rows | Authenticated | Authenticated | `performance` |
 | `seo-logs` | 404 tracking | Authenticated | SEO admin | `seoLogs` |
 | `seo-gsc-auth` | OAuth tokens, encrypted at rest and never readable through the API | Authenticated | SEO admin | `gscApi` |
-| `seo-rank-history` | Daily rank snapshots from GSC | Authenticated | `role: 'admin'` | `gscApi` |
+| `seo-rank-history` | Daily rank snapshots from GSC | Authenticated | SEO admin | `gscApi` |
 
 **Automatic redirects.** With the `redirects` feature, publishing a slug change adds a 301 from the old
 public path to the new one (built with `collectionRoutes`). Rules leaving the new path are removed and
@@ -574,8 +575,26 @@ If the collection already carries a `meta` group — from `@payloadcms/plugin-se
 the plugin detects it, logs a warning and skips the group instead of adding a second one. Set
 `autoCreateMetaFields: false` to skip it unconditionally.
 
-These two field definitions are byte-identical to their 1.19.0 versions, so no upgrade of this plugin
-has ever owed you a migration by itself.
+These fields create the same columns as in 1.19.0, so no upgrade of this plugin has ever owed you a
+migration by itself.
+
+## Migration to 5.0
+
+**No schema change.** Do not generate a migration for it.
+
+The full account is in [CHANGELOG.md](CHANGELOG.md). Before upgrading:
+
+1. **Narrower [requirements](#requirements).** React 18 and the Next.js releases that Payload already
+   refused are no longer declared as supported.
+2. **Give the `admin` value to your SEO administrators** if your users collection declares a `role` or
+   `roles` field: an empty field no longer counts. The collection's `access.admin` is now evaluated too.
+3. **Add the panel's origin to `csrf`** if it is not served from the same origin as the API (see
+   [Security](#security)).
+4. **IndexNow users: add the `indexnow-key.txt`
+   [rewrite](#serve-the-public-files-at-the-root-of-your-site).** Submissions now announce the key at
+   the root.
+5. **Image and video sitemaps list only publicly readable media.** Give public read access to the
+   collections that must appear in them.
 
 ## Migration to 4.0
 
@@ -691,6 +710,10 @@ against SSRF with a private-IP denylist, DNS-rebinding resolution checks and man
 re-validation. JSON-LD is serialized through `serializeJsonLd`, which escapes the characters
 `JSON.stringify` leaves alone.
 
+The plugin's writes authenticated by the session cookie must come from the site itself. If your admin
+panel is served from another origin than the API, list that origin in `csrf` in your Payload config (or
+make it the `serverURL`), otherwise they answer `403`.
+
 In production, set `SEO_GSC_ENCRYPTION_KEY`, set `SEO_REQUIRE_ADMIN_ROLE=1` if your users collection has
 a role field, and keep a rate limit at your reverse proxy.
 
@@ -702,7 +725,7 @@ Report vulnerabilities to `contact@consilioweb.fr` rather than in a public issue
 2. Run the checks before opening a pull request:
 
 ```bash
-pnpm typecheck && pnpm test && pnpm build
+pnpm typecheck && pnpm build && pnpm test
 ```
 
 The suite is run by `pnpm test`; the harnesses under `e2e/` mount the plugin in a real Payload

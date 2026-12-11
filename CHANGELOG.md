@@ -66,6 +66,7 @@ Payload's own packages already refused them. Release this as a major version.
   ranges, mounts the packed tarball in a real Payload and imports it on Node 20.19.
 - A release tag must match `package.json` and belong to `main`; the publication job audits the
   dependencies first, runs in the `npm` environment and can no longer write to the repository.
+- The publication job and `prepublishOnly` build before testing, so they pass on a clean checkout.
 - Development dependencies moved to Payload 3.95 and Next.js 16.5, clearing the audit advisories.
 
 ### Fixed

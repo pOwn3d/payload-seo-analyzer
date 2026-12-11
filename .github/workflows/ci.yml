@@ -120,9 +120,10 @@ jobs:
       # version can never be rewritten, so nothing here should be taken on faith.
       - run: pnpm typecheck
 
-      - run: pnpm test
-
+      # Before the tests: some import the package by its own name, which resolves to dist/.
       - run: pnpm build
+
+      - run: pnpm test
 
       - run: npm publish --provenance --access public
         env:
