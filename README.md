@@ -292,7 +292,7 @@ analyzer sidebar, the `validate` endpoint and the meta fields are always active.
 |---|---|---|
 | `NEXT_PUBLIC_SERVER_URL` | — | Fallback base URL when `siteUrl` is not set (`PAYLOAD_PUBLIC_SERVER_URL` is tried next). |
 | `ANTHROPIC_API_KEY` | — | Enables the AI assists; without it they fall back to heuristics or return an error. |
-| `SEO_AI_MODEL` | `claude-sonnet-4-6` | Model used by `/ai-optimize`, `/ai-optimize-bulk`, `/ai-content-brief` and `/ai-alt-text`. `/ai-rewrite` is pinned to Haiku and `/ai-generate` is purely heuristic, so neither reads it. |
+| `SEO_AI_MODEL` | `claude-sonnet-5-5` | Model used by `/ai-optimize`, `/ai-optimize-bulk`, `/ai-rewrite`, `/ai-content-brief` and `/ai-alt-text`. `/ai-generate` is purely heuristic and does not read it. A cut-off, declined or unreadable answer is never written: see [AI answers](#ai-answers). |
 | `SEO_MEDIA_ORIGIN` | — | Extra origin the AI alt-text endpoint may fetch images from, alongside `siteUrl`. |
 | `SEO_REQUIRE_ADMIN_ROLE` | — | `1` disables the fail-open in `isSeoAdmin`, requiring an explicit `admin` role. |
 | `SEO_ADMIN_USER_COLLECTIONS` | `config.admin.user` | Comma-separated collection slugs accepted as admin-panel users. Only needed if several collections may reach the panel. |
@@ -320,6 +320,15 @@ analyzer sidebar, the `validate` endpoint and the meta fields are always active.
 | `SEO_ALERT_POSITION_DROP` | `5` | SERP position drop that triggers an alert. |
 | `SEO_ALERT_WINDOW_HOURS` | `24` | Look-back window for the digest. |
 | `SEO_ALERT_INTERVAL_HOURS` | `24` | How often the scheduler runs (minimum 1). |
+
+### AI answers
+
+An answer that is cut off, declined or unreadable is not used. `/ai-optimize` and `/ai-rewrite` then
+return heuristic values flagged with `aiFailure` (`truncated`, `refusal`, `invalid` or `error`) for a
+person to review; `/ai-optimize-bulk` leaves the page as it is and counts it in `aiFailedCount`;
+`/ai-alt-text` and `/ai-content-brief` answer `502` with the same value in `code`. Calls send no
+`thinking` or `effort` setting, so any model can be named in `SEO_AI_MODEL`; the reasoning a model
+does before answering is billed as output tokens.
 
 ## API Endpoints
 

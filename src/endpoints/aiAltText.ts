@@ -7,7 +7,7 @@
  *                          - { id, apply:true, altText:"..." }   → write the provided text (no LLM call)
  *
  * Gated behind `features.aiFeatures`. The API key is read only from ANTHROPIC_API_KEY (server
- * side). Model: see helpers/aiModel (Sonnet 4.6, vision-capable), overridable via SEO_AI_MODEL.
+ * side). Model: see helpers/aiModel (vision-capable), overridable via SEO_AI_MODEL.
  *
  * Security: the image is fetched server-side and must be on the configured site origin (or
  * SEO_MEDIA_ORIGIN) — SSRF-safe, consistent with the Core Web Vitals endpoint.
@@ -17,8 +17,7 @@ import type { SeoConfig } from '../types.js'
 import { resolveGscSiteUrl } from '../helpers/gscClient.js'
 import { parseJsonBody } from '../helpers/parseBody.js'
 import { draftSafeUpdate } from '../helpers/draftSafeUpdate.js'
-import { fetchWithRetry } from '../helpers/fetchWithRetry.js'
-import { aiModel } from '../helpers/aiModel.js'
+import { AI_FAILURE_MESSAGES, AiFailure, aiFailureReason, aiModel, askClaude } from '../helpers/aiModel.js'
 
 const ALT_MAX = 125
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024 // 5 MB
@@ -70,7 +69,7 @@ async function generateAltText(
   mediaType: string,
   language: string,
   context: { filename: string; title?: string },
-): Promise<string | null> {
+): Promise<string> {
   const systemPrompt = `You write concise, descriptive image ALT text for accessibility and SEO.
 Rules:
 - Describe what is actually visible in the image.
@@ -81,38 +80,17 @@ Rules:
 
   const userText = `Filename: ${context.filename}${context.title ? `\nPage/context: ${context.title}` : ''}\nWrite the alt text for this image:`
 
-  const response = await fetchWithRetry('https://api.anthropic.com/v1/messages', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'x-api-key': apiKey,
-      'anthropic-version': '2023-06-01',
-    },
-    body: JSON.stringify({
-      model,
-      max_tokens: 150,
-      system: systemPrompt,
-      messages: [
-        {
-          role: 'user',
-          content: [
-            { type: 'image', source: { type: 'base64', media_type: mediaType, data: base64 } },
-            { type: 'text', text: userText },
-          ],
-        },
-      ],
-    }),
+  const answer = await askClaude({
+    apiKey,
+    model,
+    system: systemPrompt,
+    content: [
+      { type: 'image', source: { type: 'base64', media_type: mediaType, data: base64 } },
+      { type: 'text', text: userText },
+    ],
   })
-
-  if (!response.ok) {
-    const body = await response.text()
-    throw new Error(`Claude API error ${response.status}: ${body}`)
-  }
-
-  const data = (await response.json()) as { stop_reason?: string; content?: Array<{ type: string; text?: string }> }
-  if (data.stop_reason === 'refusal') return null
-  const text = (data.content?.find((b) => b.type === 'text')?.text || '').trim().replace(/^["']|["']$/g, '')
-  if (!text) return null
+  const text = answer.replace(/^["']|["']$/g, '')
+  if (!text) throw new AiFailure('invalid')
   return text.length > ALT_MAX ? text.slice(0, ALT_MAX).trim() : text
 }
 
@@ -246,7 +224,7 @@ export function createAiAltTextHandler(uploadsCollection: string, seoConfig?: Se
       const model = aiModel()
       const language = seoConfig?.locale === 'en' ? 'en' : 'fr'
 
-      let alt: string | null
+      let alt: string
       try {
         alt = await generateAltText(apiKey, model, base64, mediaType, language, {
           filename: (media.filename as string) || '',
@@ -254,11 +232,8 @@ export function createAiAltTextHandler(uploadsCollection: string, seoConfig?: Se
         })
       } catch (e) {
         req.payload.logger.error(`[seo] ai-alt-text Claude error: ${e instanceof Error ? e.message : 'unknown'}`)
-        return Response.json({ error: 'Alt-text generation failed.' }, { status: 502 })
-      }
-
-      if (!alt) {
-        return Response.json({ error: 'The model did not return alt text (possibly declined).' }, { status: 502 })
+        const code = aiFailureReason(e)
+        return Response.json({ error: `Alt-text generation failed. ${AI_FAILURE_MESSAGES[code]}`, code }, { status: 502 })
       }
 
       let applied = false

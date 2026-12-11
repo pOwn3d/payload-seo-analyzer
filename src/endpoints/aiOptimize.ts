@@ -16,9 +16,10 @@
  *
  * The Claude API key is read ONLY from the ANTHROPIC_API_KEY environment variable (never from
  * the client request). Without a key, the endpoint falls back to the heuristic generators, so
- * the feature degrades gracefully.
+ * the feature degrades gracefully. With a key, a cut-off, declined or unreadable answer also
+ * yields heuristic suggestions, flagged with `aiFailure`; the bulk pipeline never writes those.
  *
- * Model: see helpers/aiModel (Sonnet 4.6 by default), overridable via SEO_AI_MODEL.
+ * Model: see helpers/aiModel, overridable via SEO_AI_MODEL.
  *
  * NOTE: Rate limiting is not handled by this plugin. The consuming application should
  * implement rate limiting via its own middleware. Calls to the Anthropic API are billed to
@@ -30,7 +31,6 @@ import { analyzeSeo } from '../index.js'
 import { buildSeoInputFromDoc } from './validate.js'
 import { loadMergedConfig } from '../helpers/loadMergedConfig.js'
 import { parseJsonBody } from '../helpers/parseBody.js'
-import { fetchWithRetry } from '../helpers/fetchWithRetry.js'
 import { extractDocContent } from '../helpers/extractDocContent.js'
 import {
   truncateWords,
@@ -41,7 +41,8 @@ import type { SeoConfig } from '../types.js'
 import { isSeoAdminRequest, isSeoPanelUser } from '../helpers/isAdmin.js'
 import { contentLocale } from '../helpers/draftSafeUpdate.js'
 import { readAccessOpts } from '../helpers/readAccess.js'
-import { DEFAULT_AI_MODEL } from '../helpers/aiModel.js'
+import { AiFailure, aiFailureReason, aiModel, askClaude } from '../helpers/aiModel.js'
+import type { AiFailureReason } from '../helpers/aiModel.js'
 
 // Server-side rule bounds — match the SEO engine's expectations so applied values are compliant.
 const TITLE_HARD_MAX = 70
@@ -58,7 +59,7 @@ interface AiSuggestions {
 }
 
 // ---------------------------------------------------------------------------
-// Claude API call — returns parsed, UNVALIDATED suggestions (validated by caller)
+// Claude API call — returns parsed, UNVALIDATED suggestions (validated by caller), or throws AiFailure
 // ---------------------------------------------------------------------------
 
 async function callClaudeOptimize(
@@ -73,7 +74,7 @@ async function callClaudeOptimize(
     issues: Array<{ label: string; message: string }>
     content: string
   },
-): Promise<AiSuggestions | null> {
+): Promise<AiSuggestions> {
   const systemPrompt = `You are an SEO expert applying June 2026 best practices. You optimize ONLY a page's meta title and meta description (and may suggest a focus keyword). You NEVER rewrite body content.
 Strict rules (these mirror the site's own SEO engine — follow them exactly):
 - Meta title: natural and compelling, hard limit ${TITLE_HARD_MAX} characters, front-load the important words, do NOT keyword-stuff or repeat the brand/keyword.
@@ -103,41 +104,11 @@ ${params.content.substring(0, 3000)}
 
 Return the optimized JSON now:`
 
-  const response = await fetchWithRetry('https://api.anthropic.com/v1/messages', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'x-api-key': apiKey,
-      'anthropic-version': '2023-06-01',
-    },
-    body: JSON.stringify({
-      model,
-      max_tokens: 1024,
-      system: systemPrompt,
-      messages: [{ role: 'user', content: userPrompt }],
-    }),
-  })
-
-  if (!response.ok) {
-    const errorBody = await response.text()
-    throw new Error(`Claude API error ${response.status}: ${errorBody}`)
-  }
-
-  const data = (await response.json()) as {
-    stop_reason?: string
-    content?: Array<{ type: string; text?: string }>
-  }
-
-  // Safety classifier declined — let the caller fall back to the heuristic generators.
-  if (data.stop_reason === 'refusal') {
-    return null
-  }
-
-  // Find the text block (robust whether or not thinking blocks are present).
-  const text = (data.content?.find((b) => b.type === 'text')?.text || '').trim()
-  if (!text) return null
-
-  return parseSuggestions(text)
+  const suggestions = parseSuggestions(
+    await askClaude({ apiKey, model, system: systemPrompt, content: userPrompt }),
+  )
+  if (!suggestions) throw new AiFailure('invalid')
+  return suggestions
 }
 
 /** Defensively parse the model's JSON (strip accidental code fences, tolerate extra prose). */
@@ -206,6 +177,8 @@ export interface OptimizeMetaResult {
   status?: number
   title?: string
   method?: 'ai' | 'heuristic'
+  /** Set when the AI was asked and gave no usable answer: the suggestions are heuristic. */
+  aiFailure?: AiFailureReason
   model?: string
   score?: number
   current?: { metaTitle: string; metaDescription: string; focusKeyword: string }
@@ -268,10 +241,8 @@ export async function optimizeDocMeta(
 
   // 2. PROPOSE — Claude if configured, else heuristic fallback
   const apiKey = opts.apiKey
-  const model = opts.model || DEFAULT_AI_MODEL
+  const model = opts.model || aiModel()
 
-  let suggestions: AiSuggestions
-  let method: 'ai' | 'heuristic'
   const heuristicFallback = (): AiSuggestions => ({
     metaTitle: heuristicTitle(pageTitle, currentFocusKeyword, slug),
     metaDescription: heuristicDescription(content, currentFocusKeyword, slug),
@@ -279,9 +250,13 @@ export async function optimizeDocMeta(
     rationale: [],
   })
 
+  let suggestions: AiSuggestions
+  let method: 'ai' | 'heuristic' = 'heuristic'
+  let aiFailure: AiFailureReason | undefined
+
   if (apiKey) {
     try {
-      const aiResult = await callClaudeOptimize(apiKey, model, {
+      suggestions = await callClaudeOptimize(apiKey, model, {
         pageTitle,
         slug,
         focusKeyword: currentFocusKeyword,
@@ -290,21 +265,14 @@ export async function optimizeDocMeta(
         issues,
         content,
       })
-      if (aiResult) {
-        suggestions = aiResult
-        method = 'ai'
-      } else {
-        suggestions = heuristicFallback()
-        method = 'heuristic'
-      }
+      method = 'ai'
     } catch (error) {
       payload.logger.error(`[seo] ai-optimize Claude API error: ${error instanceof Error ? error.message : 'unknown'}`)
+      aiFailure = aiFailureReason(error)
       suggestions = heuristicFallback()
-      method = 'heuristic'
     }
   } else {
     suggestions = heuristicFallback()
-    method = 'heuristic'
   }
 
   // 3. VALIDATE/CLAMP server-side — guarantees applied values respect the rules
@@ -314,6 +282,7 @@ export async function optimizeDocMeta(
     ok: true,
     title: pageTitle,
     method,
+    aiFailure,
     ...(method === 'ai' ? { model } : {}),
     score: analysis.score,
     current: {
@@ -373,6 +342,7 @@ export function createAiOptimizeHandler(
 
       return Response.json({
         method: r.method,
+        aiFailure: r.aiFailure,
         ...(r.method === 'ai' ? { model: r.model } : {}),
         score: r.score,
         current: r.current,

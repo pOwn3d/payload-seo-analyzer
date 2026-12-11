@@ -89,3 +89,27 @@ describe('search preview of the meta group', () => {
     expect(container.textContent).not.toContain('example.com')
   })
 })
+
+describe('a cut-off AI answer in the editor', () => {
+  it('says that the suggestions are not from the AI', async () => {
+    // As in the admin: the id comes from the document context, not from a form field.
+    documentInfo = { collectionSlug: 'pages', id: 1 }
+    fields = form({ 'meta.title': 'A title', slug: 'about' })
+    vi.stubGlobal('fetch', async (url: string) =>
+      String(url).endsWith('/ai-optimize')
+        ? Response.json({
+            method: 'heuristic',
+            aiFailure: 'truncated',
+            current: { metaTitle: '', metaDescription: '', focusKeyword: '' },
+            suggestions: { metaTitle: 'T', metaDescription: 'D', focusKeyword: '', rationale: [] },
+          })
+        : new Response('{}', { status: 404 }),
+    )
+
+    render(<SeoAnalyzer />)
+    fireEvent.click(await screen.findByRole('button', { name: /Optimize with AI/ }))
+
+    expect((await screen.findByRole('alert')).textContent).toMatch(/The AI answer was cut off/)
+    expect(screen.queryByText(/API key not configured/)).toBeNull()
+  })
+})

@@ -3,6 +3,8 @@
 import React, { useCallback, useEffect, useState } from 'react'
 import { useDashboardT, useSeoFeature } from '../hooks/useSeoLocale.js'
 import { applyDocFields } from './applyDocFields.js'
+import type { AiFailureReason } from '../helpers/aiModel.js'
+import { aiFailureLabel } from '../dashboard-i18n.js'
 
 const C = {
   text: 'var(--theme-text, #1a1a1a)',
@@ -71,6 +73,7 @@ interface RowState {
   busy?: boolean
   suggestion?: { metaTitle: string; metaDescription: string; focusKeyword: string; current: { focusKeyword: string } }
   applied?: boolean
+  aiFailure?: AiFailureReason
   savedAsDraft?: boolean
   error?: string
 }
@@ -136,7 +139,7 @@ export function CtrOpportunitiesPanel({ locale }: { locale: 'fr' | 'en' }) {
         setRow(o.url, { busy: false, error: json.code === 'no_api_key' ? s.noKey : json.error || `Error ${res.status}` })
         return
       }
-      setRow(o.url, { busy: false, suggestion: { ...json.suggestions, current: json.current } })
+      setRow(o.url, { busy: false, aiFailure: json.aiFailure, suggestion: { ...json.suggestions, current: json.current } })
     } catch (e) {
       setRow(o.url, { busy: false, error: e instanceof Error ? e.message : 'Network error' })
     }
@@ -229,6 +232,11 @@ export function CtrOpportunitiesPanel({ locale }: { locale: 'fr' | 'en' }) {
                     {rs.suggestion && !rs.applied && (
                       <tr style={{ color: C.text }}>
                         <td colSpan={5} style={{ padding: '0 8px 8px 8px' }}>
+                          {rs.aiFailure && (
+                            <div role="alert" style={{ fontSize: 11, fontWeight: 700, color: C.red }}>
+                              {aiFailureLabel(t, rs.aiFailure)} — {t.seoAnalyzer.heuristicFallbackNote}
+                            </div>
+                          )}
                           <div style={{ fontSize: 11, color: C.green, fontWeight: 600 }}>{rs.suggestion.metaTitle}</div>
                           <div style={{ fontSize: 11, color: C.sub }}>{rs.suggestion.metaDescription}</div>
                         </td>

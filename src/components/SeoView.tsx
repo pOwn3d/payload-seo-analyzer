@@ -3,6 +3,8 @@
 import React, { useEffect, useState, useMemo, useCallback, useId } from 'react'
 import { ContentDecaySection } from './ContentDecaySection.js'
 import { applyDocFields } from './applyDocFields.js'
+import type { AiFailureReason } from '../helpers/aiModel.js'
+import { aiFailureLabel } from '../dashboard-i18n.js'
 import { useDashboardT, useSeoLocale } from '../hooks/useSeoLocale.js'
 import { escapeHtml } from '../helpers/escapeHtml.js'
 import type { DashboardTranslations } from '../dashboard-i18n.js'
@@ -700,6 +702,8 @@ interface BulkPreviewRow {
   after: { metaTitle: string; metaDescription: string; focusKeyword: string }
   changed: boolean
   applied: boolean
+  method?: 'ai' | 'heuristic'
+  aiFailure?: AiFailureReason
   error?: string
 }
 
@@ -814,7 +818,13 @@ export function SeoView() {
   const [bulkApplied, setBulkApplied] = useState(false)
   // At least one write of the last action went to a draft: the listed values are unchanged.
   const [savedAsDraft, setSavedAsDraft] = useState(false)
-  const [bulkPreview, setBulkPreview] = useState<{ results: BulkPreviewRow[]; capped: boolean; total: number } | null>(null)
+  const [bulkPreview, setBulkPreview] = useState<{
+    results: BulkPreviewRow[]
+    /** Pages the AI gave no usable answer for. */
+    failed: BulkPreviewRow[]
+    capped: boolean
+    total: number
+  } | null>(null)
   const PAGE_SIZE = 50
 
   // mode: 'peek' reads the cache WITHOUT triggering a build (dashboard open — never auto-builds,
@@ -1104,8 +1114,13 @@ export function SeoView() {
       })
       if (res.ok) {
         const data = await res.json()
-        const changed = ((data.results || []) as BulkPreviewRow[]).filter((r) => r.changed && !r.error)
-        setBulkPreview({ results: changed, capped: !!data.capped, total: data.processed || 0 })
+        const rows = (data.results || []) as BulkPreviewRow[]
+        setBulkPreview({
+          results: rows.filter((r) => r.changed && !r.error),
+          failed: rows.filter((r) => r.aiFailure),
+          capped: !!data.capped,
+          total: data.processed || 0,
+        })
       }
     } catch {
       /* ignore */
@@ -2046,7 +2061,22 @@ export function SeoView() {
             </div>
 
             <div style={{ overflowY: 'auto', padding: '8px 20px', flex: 1 }}>
-              {bulkPreview.results.length === 0 && (
+              {bulkPreview.failed.length > 0 && (
+                <div role="alert" style={{ padding: '10px 0', borderBottom: `1px solid ${V.border}`, fontSize: 12, color: V.text }}>
+                  <div style={{ fontWeight: 700, color: V.red, marginBottom: 4 }}>{t.seoView.bulkAiFailed}</div>
+                  {bulkPreview.failed.map((r) => (
+                    <div key={`${r.collection}::${r.id}`}>
+                      {r.title || `${r.collection}/${r.id}`} — {aiFailureLabel(t, r.aiFailure!)}
+                    </div>
+                  ))}
+                </div>
+              )}
+              {bulkPreview.results.some((r) => r.method === 'heuristic') && (
+                <div style={{ padding: '10px 0', fontSize: 12, fontStyle: 'italic', color: V.textSecondary }}>
+                  {t.seoView.bulkHeuristicNote}
+                </div>
+              )}
+              {bulkPreview.results.length === 0 && bulkPreview.failed.length === 0 && (
                 <div style={{ padding: 24, textAlign: 'center', color: V.textSecondary, fontSize: 14 }}>
                   {t.seoView.bulkNoChanges}
                 </div>

@@ -10,6 +10,9 @@
  *   - apply: true            → writes the optimized meta, in the `?locale=` of the request.
  *     On a document whose latest version is a draft, saved to that draft (`savedAsDraft`).
  *
+ * With an API key, a page whose AI answer is cut off, declined or unreadable is left as it is
+ * (`aiFailure` on its row, `aiFailedCount` on the report): no heuristic stands in for the model.
+ *
  * Meta only by design (title, description, focus keyword when empty/incoherent) — never body
  * content. Sequential + bounded (SQLite single-writer; avoids hammering the LLM). Admin only.
  */
@@ -21,6 +24,7 @@ import { optimizeDocMeta } from './aiOptimize.js'
 import { truncateWords } from '../helpers/metaGeneration.js'
 import { contentLocale, draftSafeUpdate } from '../helpers/draftSafeUpdate.js'
 import { readAccessOpts } from '../helpers/readAccess.js'
+import type { AiFailureReason } from '../helpers/aiModel.js'
 
 const TITLE_MAX = 70
 const DESC_MAX = 160
@@ -44,6 +48,8 @@ interface BulkRow {
   applied: boolean
   savedAsDraft?: boolean
   method?: 'ai' | 'heuristic'
+  /** The AI gave no usable answer: nothing is proposed nor written for this page. */
+  aiFailure?: AiFailureReason
   error?: string
 }
 
@@ -168,11 +174,15 @@ export function createAiOptimizeBulkHandler(
           }
 
           const before = r.current
-          const after = {
-            metaTitle: r.suggestions.metaTitle,
-            metaDescription: r.suggestions.metaDescription,
-            focusKeyword: r.suggestions.focusKeyword,
-          }
+          // A heuristic standing in for a failed AI answer is not what was asked for: unreviewed
+          // mass writes keep the document's values (also in the preview, which feeds the apply step).
+          const after = r.aiFailure
+            ? { ...before }
+            : {
+                metaTitle: r.suggestions.metaTitle,
+                metaDescription: r.suggestions.metaDescription,
+                focusKeyword: r.suggestions.focusKeyword,
+              }
           const changed =
             after.metaTitle !== before.metaTitle ||
             after.metaDescription !== before.metaDescription ||
@@ -209,6 +219,7 @@ export function createAiOptimizeBulkHandler(
             applied: didApply,
             savedAsDraft,
             method: r.method,
+            aiFailure: r.aiFailure,
           })
         } catch (e) {
           results.push({
@@ -231,6 +242,7 @@ export function createAiOptimizeBulkHandler(
           processed: results.length,
           changedCount: results.filter((r) => r.changed).length,
           applied,
+          aiFailedCount: results.filter((r) => r.aiFailure).length,
           capped,
           results,
         },

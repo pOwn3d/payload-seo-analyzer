@@ -12,6 +12,8 @@ import {
 } from '../index.js'
 import { SeoSocialPreview } from './SeoSocialPreview.js'
 import { useAnalysisConfig } from '../hooks/useAnalysisConfig.js'
+import type { AiFailureReason } from '../helpers/aiModel.js'
+import { aiFailureLabel } from '../dashboard-i18n.js'
 import { useDashboardT, useSeoAnalysisLocale, type SeoAnalysisLocaleOptions } from '../hooks/useSeoLocale.js'
 import { type DashboardTranslations } from '../dashboard-i18n.js'
 import { withSeoErrorBoundary } from './withSeoErrorBoundary.js'
@@ -695,7 +697,7 @@ const SeoAnalyzerInner: React.FC<SeoAnalyzerFieldProps> = ({ field }) => {
   const analysisLocale = useSeoAnalysisLocale(field?.admin?.custom)
   const t = useDashboardT()
   const [formFields, dispatchFields] = useAllFormFields()
-  const { collectionSlug, globalSlug } = useDocumentInfo()
+  const { collectionSlug, globalSlug, id } = useDocumentInfo()
   // Disabled rules, weights and thresholds: the ones the dashboard scores with.
   const { config: analysisConfig, previewUrl, loaded: configLoaded } = useAnalysisConfig()
   const initialScoreRef = useRef<number | null>(null)
@@ -710,6 +712,7 @@ const SeoAnalyzerInner: React.FC<SeoAnalyzerFieldProps> = ({ field }) => {
   const [aiOptimizing, setAiOptimizing] = useState(false)
   const [aiOptimizeResult, setAiOptimizeResult] = useState<{
     method: 'ai' | 'heuristic'
+    aiFailure?: AiFailureReason
     model?: string
     current: { metaTitle: string; metaDescription: string; focusKeyword: string }
     suggestions: { metaTitle: string; metaDescription: string; focusKeyword: string; rationale: string[] }
@@ -730,7 +733,8 @@ const SeoAnalyzerInner: React.FC<SeoAnalyzerFieldProps> = ({ field }) => {
   // Extract focusKeyword, cornerstone flag and document ID
   const focusKeyword = getFieldValue('focusKeyword') as string | undefined
   const isCornerstone = getFieldValue('isCornerstone') as boolean | undefined
-  const documentId = getFieldValue('id') as string | undefined
+  // The admin's form state carries no `id`: only the document context knows it.
+  const documentId = id != null ? String(id) : undefined
   const updatedAt = getFieldValue('updatedAt') as string | undefined
   const contentLastReviewed = getFieldValue('contentLastReviewed') as string | undefined
 
@@ -1566,10 +1570,16 @@ const SeoAnalyzerInner: React.FC<SeoAnalyzerFieldProps> = ({ field }) => {
               backgroundColor: C.surfaceBg,
             }}
           >
-            {aiOptimizeResult.method === 'heuristic' && (
-              <div style={{ fontSize: 10, color: C.textSecondary, marginBottom: 8, fontStyle: 'italic' }}>
-                {t.seoAnalyzer.heuristicNote}
+            {aiOptimizeResult.aiFailure ? (
+              <div role="alert" style={{ fontSize: 11, fontWeight: 700, color: C.red, marginBottom: 8 }}>
+                {aiFailureLabel(t, aiOptimizeResult.aiFailure)} — {t.seoAnalyzer.heuristicFallbackNote}
               </div>
+            ) : (
+              aiOptimizeResult.method === 'heuristic' && (
+                <div style={{ fontSize: 10, color: C.textSecondary, marginBottom: 8, fontStyle: 'italic' }}>
+                  {t.seoAnalyzer.heuristicNote}
+                </div>
+              )
             )}
 
             {/* Title: current → suggested */}

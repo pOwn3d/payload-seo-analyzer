@@ -84,7 +84,7 @@ The auto-redirect hook treats the new **slug** with `normalizeFromPath`, never `
 | `SEO_FETCH_MAX_DOCS` | Memory cap on the documents loaded by aggregation endpoints, `sitemap.xml` included (default 5000). |
 | `SEO_SITEMAP_MAX_DOCS` | Same cap for the public sitemaps only (`sitemap.xml`, `sitemap-news/images/video.xml`); overrides `SEO_FETCH_MAX_DOCS` there. Counts every document **read**, not only those emitted. |
 | `SEO_LOGS_MAX_ROWS` | Ceiling on the rows `POST /seo-logs` may create (default 5000). |
-| `SEO_AI_MODEL` | LLM model override (default Sonnet; set `claude-opus-4-8` for max quality). |
+| `SEO_AI_MODEL` | LLM model override (default `claude-sonnet-5-5`). |
 
 ## Public endpoints & content exposure
 

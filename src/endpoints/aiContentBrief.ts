@@ -15,10 +15,9 @@ import type { PayloadHandler } from 'payload'
 import type { SeoConfig } from '../types.js'
 import { parseJsonBody } from '../helpers/parseBody.js'
 import { readAccessOpts } from '../helpers/readAccess.js'
-import { fetchWithRetry } from '../helpers/fetchWithRetry.js'
 import { extractDocContent } from '../helpers/extractDocContent.js'
 import { isSeoPanelUser } from '../helpers/isAdmin.js'
-import { aiModel } from '../helpers/aiModel.js'
+import { AI_FAILURE_MESSAGES, AiFailure, aiFailureReason, aiModel, askClaude } from '../helpers/aiModel.js'
 
 export interface ContentBrief {
   outline: Array<{ level: 'h2' | 'h3'; text: string }>
@@ -88,7 +87,7 @@ async function callClaudeBrief(
   model: string,
   language: string,
   params: { keyword: string; pageTitle?: string; existingContent?: string },
-): Promise<ContentBrief | null> {
+): Promise<ContentBrief> {
   const systemPrompt = `You are an SEO content strategist applying June 2026 best practices.
 Produce a concise WRITING BRIEF for the target keyword so a writer can create a page that ranks AND is citable by AI engines.
 Rules:
@@ -109,25 +108,9 @@ ${params.existingContent ? `Existing content (first 2000 chars, complement it â€
 
 Return the JSON brief now:`
 
-  const response = await fetchWithRetry('https://api.anthropic.com/v1/messages', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' },
-    body: JSON.stringify({
-      model,
-      max_tokens: 1500,
-      system: systemPrompt,
-      messages: [{ role: 'user', content: userPrompt }],
-    }),
-  })
-  if (!response.ok) {
-    const body = await response.text()
-    throw new Error(`Claude API error ${response.status}: ${body}`)
-  }
-  const data = (await response.json()) as { stop_reason?: string; content?: Array<{ type: string; text?: string }> }
-  if (data.stop_reason === 'refusal') return null
-  const text = (data.content?.find((b) => b.type === 'text')?.text || '').trim()
-  if (!text) return null
-  return parseBrief(text)
+  const brief = parseBrief(await askClaude({ apiKey, model, system: systemPrompt, content: userPrompt }))
+  if (!brief) throw new AiFailure('invalid')
+  return brief
 }
 
 /** Upper bound on the free-text `keyword` forwarded to the model. */
@@ -183,14 +166,14 @@ export function createAiContentBriefHandler(
       const model = aiModel()
       const language = seoConfig?.locale === 'en' ? 'en' : 'fr'
 
-      let brief: ContentBrief | null
+      let brief: ContentBrief
       try {
         brief = await callClaudeBrief(apiKey, model, language, { keyword, pageTitle, existingContent })
       } catch (e) {
         req.payload.logger.error(`[seo] ai-content-brief Claude error: ${e instanceof Error ? e.message : 'unknown'}`)
-        return Response.json({ error: 'Content brief generation failed.' }, { status: 502 })
+        const code = aiFailureReason(e)
+        return Response.json({ error: `Content brief generation failed. ${AI_FAILURE_MESSAGES[code]}`, code }, { status: 502 })
       }
-      if (!brief) return Response.json({ error: 'The model did not return a brief (possibly declined).' }, { status: 502 })
 
       return Response.json({ keyword, brief, model })
     } catch (error) {

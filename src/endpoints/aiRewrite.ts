@@ -2,9 +2,10 @@
  * AI Meta Rewrite endpoint.
  * Generates optimized meta title/description using either:
  * - Heuristic extraction (default, no API key needed)
- * - Claude AI API (when anthropicApiKey is provided)
+ * - Claude AI API (when ANTHROPIC_API_KEY is set; model: see helpers/aiModel). If its answer is
+ *   unusable, the heuristic value is returned with `aiFailure`.
  *
- * Accepts: collection, id, field (title|description), optional anthropicApiKey.
+ * Accepts: collection, id, field (title|description).
  *
  * NOTE: Rate limiting is not handled by this plugin. The consuming application
  * should implement rate limiting via its own middleware.
@@ -14,7 +15,8 @@ import type { PayloadHandler } from 'payload'
 import { readAccessOpts } from '../helpers/readAccess.js'
 import { extractDocContent as extractDocContentHelper } from '../helpers/extractDocContent.js'
 import { parseJsonBody } from '../helpers/parseBody.js'
-import { fetchWithRetry } from '../helpers/fetchWithRetry.js'
+import { aiFailureReason, aiModel, askClaude } from '../helpers/aiModel.js'
+import type { AiFailureReason } from '../helpers/aiModel.js'
 import {
   truncateWords,
   generateMetaTitle as heuristicTitle,
@@ -51,35 +53,9 @@ Page content (first 2000 chars): ${pageContent.substring(0, 2000)}
 
 Generate the optimized ${fieldLabel}:`
 
-  const response = await fetchWithRetry('https://api.anthropic.com/v1/messages', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'x-api-key': apiKey,
-      'anthropic-version': '2023-06-01',
-    },
-    body: JSON.stringify({
-      model: 'claude-haiku-4-5-20251001',
-      max_tokens: 200,
-      messages: [
-        { role: 'user', content: userPrompt },
-      ],
-      system: systemPrompt,
-    }),
-  })
-
-  if (!response.ok) {
-    const errorBody = await response.text()
-    throw new Error(`Claude API error ${response.status}: ${errorBody}`)
-  }
-
-  const data = (await response.json()) as {
-    content: Array<{ type: string; text?: string }>
-  }
-
-  const text = data.content?.[0]?.text || ''
+  const text = await askClaude({ apiKey, model: aiModel(), system: systemPrompt, content: userPrompt })
   // Ensure it respects max length
-  return truncateWords(text.trim(), maxChars)
+  return truncateWords(text, maxChars)
 }
 
 // ---------------------------------------------------------------------------
@@ -147,6 +123,7 @@ export function createAiRewriteHandler(targetCollections?: string[]): PayloadHan
 
       let result: string
       let method: 'heuristic' | 'ai'
+      let aiFailure: AiFailureReason | undefined
 
       // Read API key from environment variable (never from client request)
       const apiKey = process.env.ANTHROPIC_API_KEY
@@ -158,6 +135,7 @@ export function createAiRewriteHandler(targetCollections?: string[]): PayloadHan
           method = 'ai'
         } catch (error) {
           req.payload.logger.error(`[seo] ai-rewrite Claude API error: ${error instanceof Error ? error.message : 'unknown'}`)
+          aiFailure = aiFailureReason(error)
           // Fallback to heuristic
           result = field === 'title'
             ? heuristicTitle(title, focusKeyword, slug)
@@ -176,6 +154,7 @@ export function createAiRewriteHandler(targetCollections?: string[]): PayloadHan
         field,
         value: result,
         method,
+        aiFailure,
         length: result.length,
       })
     } catch (error) {

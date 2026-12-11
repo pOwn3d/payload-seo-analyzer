@@ -23,6 +23,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The default AI model is `claude-sonnet-5-5`** (was `claude-sonnet-4-6`), and `/ai-rewrite` now
+  uses it too instead of a fixed Haiku 4.5, so it follows `SEO_AI_MODEL`. Reasoning tokens are billed
+  as output; set `SEO_AI_MODEL` to keep another model.
 - **Scores can move after upgrading.** Keywords are matched as whole words (plural endings accepted):
   "art" is no longer found in "départ", and other inflections such as a feminine form no longer match.
 - Rule messages quote the configured limits instead of the default numbers.
@@ -35,6 +38,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **"Optimize with AI" was disabled in the editor** on saved documents. The sidebar also leaves the
+  current page out of the duplicate keyword check and the link suggestions again.
+- **A failed AI answer is no longer taken for a result.** Cut off (`max_tokens`), declined or
+  unreadable answers are reported (`aiFailure`, or `code` on an error): `/ai-optimize-bulk` leaves
+  those pages untouched instead of writing heuristic text, the editor, the bulk preview and the CTR
+  panel say so, and `/ai-alt-text` writes nothing. Models that reason before answering now have the
+  output room to do both.
 - **Cached results follow the published content.** A deleted page leaves the sitemap at once, also
   with the score history off; draft saves and autosaves no longer empty the caches.
 - **The score history keeps the latest published state** of each hour instead of the first save, and
