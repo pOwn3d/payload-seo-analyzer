@@ -22,7 +22,10 @@ import { isSeoPanelUser } from './isAdmin.js'
 
 /** Join the admin root with a sub-route without ever producing `//…` (a protocol-relative URL). */
 function adminPath(root: string, sub: string): string {
-  const base = root.replace(/\/+$/, '')
+  // A loop, not a regular expression: `/\/+$/` backtracks on long runs of slashes.
+  let end = root.length
+  while (end > 0 && root[end - 1] === '/') end--
+  const base = root.slice(0, end)
   const path = sub.startsWith('/') ? sub : `/${sub}`
   const joined = `${base}${path}`
   return joined.startsWith('//') ? path : joined

@@ -7,7 +7,8 @@
 import type { PayloadHandler, PayloadRequest } from 'payload'
 
 /** A browser never adds these on its own: such a request is not riding on a session cookie. */
-const EXPLICIT_CREDENTIALS = /^(JWT|Bearer) |API-Key /i
+// Payload writes API keys as `<collection slug> API-Key <key>`.
+const EXPLICIT_CREDENTIALS = /^(?:JWT |Bearer |\S+ API-Key )/i
 
 export function isForeignWrite(req: PayloadRequest): boolean {
   const { headers } = req

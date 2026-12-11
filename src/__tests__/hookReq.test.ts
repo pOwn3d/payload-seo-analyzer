@@ -5,6 +5,17 @@ import { withHookReq } from '../helpers/hookReq.js'
 /** A request as Payload 3.79.1 hands it to hooks during a version restore. */
 const derivedRequest = () => {
   const original = new Request('http://localhost/api/pages/versions/1', { headers: { 'x-tenant': 'a' } })
+  // Node 24 reads these accessors from private fields, which a derived object does not have;
+  // Node 22 does not. Reproduce the failing case on every version.
+  for (const key of ['headers', 'url'] as const) {
+    const value = original[key]
+    Object.defineProperty(original, key, {
+      get() {
+        if (this !== original) throw new TypeError('Cannot read private member')
+        return value
+      },
+    })
+  }
   return Object.assign(Object.create(original), { locale: 'fr', context: {} }) as PayloadRequest
 }
 
