@@ -46,6 +46,8 @@
     "scripts",
     "!scripts/__tests__",
     "!scripts/verify-dist-imports.mjs",
+    "!scripts/peer-bounds.mjs",
+    "!scripts/verify-release-tag.mjs",
     "README.md",
     "LICENSE"
   ],
@@ -105,9 +107,9 @@
   "peerDependencies": {
     "@payloadcms/next": ">=3.79.1 <4.0.0",
     "@payloadcms/ui": ">=3.79.1 <4.0.0",
-    "next": "^15.2.0 || ^16.0.0",
+    "next": ">=15.2.9 <15.3.0 || >=15.3.9 <15.4.0 || >=15.4.11 <15.5.0 || >=16.2.0 <17.0.0",
     "payload": ">=3.79.1 <4.0.0",
-    "react": "^18.0.0 || ^19.0.0"
+    "react": "^19.0.1 || ^19.1.2 || ^19.2.1"
   },
   "peerDependenciesMeta": {
     "@payloadcms/ui": {
@@ -127,16 +129,16 @@
     "node": "^20.19.0 || >=22.12.0"
   },
   "devDependencies": {
-    "@payloadcms/db-sqlite": "3.90.1",
-    "@payloadcms/next": "^3.90.1",
-    "@payloadcms/ui": "^3.90.1",
+    "@payloadcms/db-sqlite": "3.95.0",
+    "@payloadcms/next": "^3.95.0",
+    "@payloadcms/ui": "^3.95.0",
     "@testing-library/react": "^16.3.3",
     "@types/react": "^19.2.18",
     "jsdom": "^29.1.1",
-    "next": "^16.3.4",
-    "payload": "^3.90.1",
-    "react": "^19.2.8",
-    "react-dom": "^19.2.8",
+    "next": "^16.5.1",
+    "payload": "^3.95.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "tsup": "^8.5.1",
     "typescript": "^5.9.3",
     "vitest": "^4.1.11"

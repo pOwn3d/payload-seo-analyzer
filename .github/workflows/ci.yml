@@ -15,7 +15,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        # Matches package.json engines: ^20.19.0 || >=22.12.0 (Node 18 is EOL).
+        # package.json engines: ^20.19.0 || >=22.12.0 (the `node-floor` job covers 20).
         # Node 22 minimum: pnpm 11 (pinned via packageManager) requires the
         # node:sqlite builtin, which does not exist before Node 22. This is a
         # constraint of the toolchain, not of the published package — see engines.
@@ -43,16 +43,60 @@ jobs:
 
       - run: pnpm test
 
+  # The oldest versions the peer ranges accept. The lockfile above only ever tests the newest.
+  floor:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      # A consumer project must resolve without peer conflict at both ends of the ranges.
+      - run: node scripts/peer-bounds.mjs
+      - run: node scripts/peer-bounds.mjs --floor
+      - run: pnpm install --no-frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm build
+      - run: pnpm test
+
+  # The packed tarball mounted in a real Payload, then imported on the oldest Node of `engines`.
+  integration:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: npm run pack:plugin
+        working-directory: e2e
+      - run: node e2e.mjs
+        working-directory: e2e
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '20.19.0'
+      - run: node -e "import('./dist/index.js').then(() => require('./dist/index.cjs'))"
+
   publish:
-    needs: build
+    needs: [build, floor, integration]
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/v')
+    # Reviewers and tag restrictions are set on this environment in the repository settings.
+    environment: npm
     permissions:
-      contents: write
+      contents: read
       id-token: write
 
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          # The tag guard needs the history of main.
+          fetch-depth: 0
+
+      - run: node scripts/verify-release-tag.mjs "$GITHUB_REF_NAME" origin/main
 
       # No `version:` here on purpose — action-setup reads `packageManager`
       # from package.json, so CI runs the exact pnpm that produced
@@ -66,6 +110,9 @@ jobs:
           registry-url: https://registry.npmjs.org
 
       - run: pnpm install --frozen-lockfile
+
+      # The Security workflow does not run on tags: the same threshold applies here.
+      - run: pnpm audit --audit-level high
 
       # The publish job re-runs the full chain rather than trusting `needs:
       # build`. `needs` only guarantees the other job succeeded on the same

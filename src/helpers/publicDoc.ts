@@ -3,6 +3,7 @@
  * autosaves never touch.
  */
 import type { PayloadRequest, SanitizedCollectionConfig } from 'payload'
+import { withHookReq } from './hookReq.js'
 
 /** `undefined` when the document is not online. */
 export async function readPublicDoc(
@@ -10,15 +11,17 @@ export async function readPublicDoc(
   collection: SanitizedCollectionConfig,
   id: number | string,
 ): Promise<Record<string, unknown> | undefined> {
-  const doc = (await req.payload.findByID({
-    collection: collection.slug,
-    id,
-    depth: 0,
-    draft: false,
-    overrideAccess: true,
-    disableErrors: true,
-    req,
-  })) as Record<string, unknown> | null
+  const doc = (await withHookReq(req, (hookReq) =>
+    hookReq.payload.findByID({
+      collection: collection.slug,
+      id,
+      depth: 0,
+      draft: false,
+      overrideAccess: true,
+      disableErrors: true,
+      req: hookReq,
+    }),
+  )) as Record<string, unknown> | null
   if (!doc || (collection.versions?.drafts && doc._status !== 'published')) return undefined
   return doc
 }

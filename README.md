@@ -501,14 +501,18 @@ for you. Two fields exist only here, so they are reachable only by calling `anal
 
 | Dependency | Range | Required |
 |---|---|---|
-| `payload` | `^3.0.0` | Yes |
-| `next` | `^15.2.0 \|\| ^16.0.0` | Optional peer (needed by the admin components) |
-| `react` | `^18.0.0 \|\| ^19.0.0` | Optional peer |
-| `@payloadcms/next` | `^3.0.0` | Optional peer |
-| `@payloadcms/ui` | `^3.0.0` | Optional peer |
+| `payload` | `>=3.79.1 <4.0.0` | Yes |
+| `next` | `>=15.2.9 <15.3.0 \|\| >=15.3.9 <15.4.0 \|\| >=15.4.11 <15.5.0 \|\| >=16.2.0 <17.0.0` | Optional peer (needed by the admin components) |
+| `react` | `^19.0.1 \|\| ^19.1.2 \|\| ^19.2.1` | Optional peer |
+| `@payloadcms/next` | `>=3.79.1 <4.0.0` | Optional peer |
+| `@payloadcms/ui` | `>=3.79.1 <4.0.0` | Optional peer |
 | Node.js | `^20.19.0 \|\| >=22.12.0` | Yes (`engines`) |
 
-Node 18 is not supported from 2.0.0 on. CI runs the suite on Node 20 and 22.
+These are the outer bounds: each Payload release narrows them further, and its own peer ranges and
+`engines` apply (Payload 3.92 dropped Node 20; Payload 3.94 needs Node 22.23.5, 24.22.3 or 26.13.1
+at least, and Next.js 16.4.5 or later on the 16 line). Use a Next.js release without known security
+advisories, whatever the range accepts. CI runs the suite on Node 22 and 24, on the newest
+versions and on the lowest ones above.
 
 ## Uninstall
 
@@ -700,7 +704,8 @@ Report vulnerabilities to `contact@consilioweb.fr` rather than in a public issue
 pnpm typecheck && pnpm test && pnpm build
 ```
 
-The suite is 473 unit tests plus a Playwright harness for the admin views under `e2e/`
+The suite is run by `pnpm test`; the harnesses under `e2e/` mount the plugin in a real Payload
+and in a browser
 (`pnpm test:e2e:ui:setup` once, then `pnpm test:e2e:ui`).
 
 ## Changelog

@@ -13,6 +13,7 @@ import type {
 } from 'payload'
 import { invalidateContentCaches } from '../helpers/contentCaches.js'
 import { readPublicDoc } from '../helpers/publicDoc.js'
+import { withHookReq } from '../helpers/hookReq.js'
 
 /** `req.context` key: the documents that were online before the current save. */
 const CONTEXT_KEY = 'seoWasOnline'
@@ -63,13 +64,9 @@ export function createGlobalCacheInvalidationHooks(): {
   afterChange: GlobalAfterChangeHook
 } {
   const isOnline = async (req: PayloadRequest, slug: string) => {
-    const doc = (await req.payload.findGlobal({
-      slug,
-      depth: 0,
-      draft: false,
-      overrideAccess: true,
-      req,
-    })) as Record<string, unknown>
+    const doc = (await withHookReq(req, (hookReq) =>
+      hookReq.payload.findGlobal({ slug, depth: 0, draft: false, overrideAccess: true, req: hookReq }),
+    )) as Record<string, unknown>
     return doc?._status === 'published'
   }
 

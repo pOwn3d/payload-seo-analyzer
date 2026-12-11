@@ -20,6 +20,7 @@ import type {
 import { buildDocPath, type CollectionRoutes } from '../helpers/docUrl.js'
 import { normalizeFromPath } from '../helpers/redirectSafety.js'
 import { readPublicDoc } from '../helpers/publicDoc.js'
+import { withHookReq } from '../helpers/hookReq.js'
 
 /** `context` key holding the public slugs, per document: a bulk update shares one context. */
 const CONTEXT_KEY = 'seoPublicSlugs'
@@ -111,7 +112,9 @@ export function createAutoRedirectHooks(
     const to = buildDocPath(newSlug, collection.slug, routes) || '/'
     if (from === to) return doc
 
-    await nonBlocking(req, () => writeRedirect(req, redirectsCollection, from, to))
+    await nonBlocking(req, () =>
+      withHookReq(req, (hookReq) => writeRedirect(hookReq, redirectsCollection, from, to)),
+    )
     return doc
   }
 

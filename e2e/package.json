@@ -3,5 +3,8 @@
   "private": true,
   "type": "module",
   "description": "Manual end-to-end harness: mounts the plugin in a real Payload v3 + SQLite instance and exercises config transform, collections, fields, analyzeSeo and meta writes. Not part of `pnpm test` (keeps the unit suite dep-light).",
-  "scripts": { "e2e": "node e2e.mjs" }
+  "scripts": {
+    "pack:plugin": "cd .. && pnpm build && npm pack --pack-destination e2e && mv e2e/consilioweb-payload-seo-analyzer-*.tgz e2e/plugin.tgz && cd e2e && V=$(node -p \"require('../node_modules/payload/package.json').version\") && npm install --no-save --no-audit --no-fund payload@$V @payloadcms/db-sqlite@$V @payloadcms/richtext-lexical@$V sharp ./plugin.tgz",
+    "e2e": "node e2e.mjs"
+  }
 }

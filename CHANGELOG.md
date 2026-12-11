@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+**Breaking: narrower requirements.** React 18, Next.js 15.0, 15.1, 15.5 and 16.0 to 16.1 (and the
+releases of 15.2 to 15.4 below 15.2.9, 15.3.9 and 15.4.11) are no longer declared as supported.
+Payload's own packages already refused them. Release this as a major version.
+
 **Check before upgrading:** on a users collection that declares a `role` or `roles` field, give the
 `admin` value to the accounts that must stay SEO administrators; an empty field no longer counts.
 
@@ -36,10 +40,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   "weekly", which now applies to every page except the home page and custom priorities. An empty
   priority keeps 0.8 for pages and 0.7 for posts.
 
+### Maintenance
+
+- CI also tests the lowest accepted versions, resolves a consumer project at both ends of the peer
+  ranges, mounts the packed tarball in a real Payload and imports it on Node 20.19.
+- A release tag must match `package.json` and belong to `main`; the publication job audits the
+  dependencies first, runs in the `npm` environment and can no longer write to the repository.
+- Development dependencies moved to Payload 3.95 and Next.js 16.5, clearing the audit advisories.
+
 ### Fixed
 
 - **"Optimize with AI" was disabled in the editor** on saved documents. The sidebar also leaves the
   current page out of the duplicate keyword check and the link suggestions again.
+- Stopping or restarting a background job (alerts, rank tracking, retention, cache warm-up) now also
+  cancels the run planned after boot, which could run twice after a re-initialisation.
+- **Restoring a version failed on Payload 3.79.1** (HTTP 500, nothing restored) with the automatic
+  redirects or the cache refresh in place.
 - **A failed AI answer is no longer taken for a result.** Cut off (`max_tokens`), declined or
   unreadable answers are reported (`aiFailure`, or `code` on an error): `/ai-optimize-bulk` leaves
   those pages untouched instead of writing heuristic text, the editor, the bulk preview and the CTR
