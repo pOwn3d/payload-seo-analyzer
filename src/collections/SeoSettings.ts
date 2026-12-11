@@ -159,7 +159,10 @@ export function createSeoSettingsCollection(): CollectionConfig {
             max: 1,
             admin: {
               step: 0.1,
-              description: { en: 'Value between 0 and 1 (default: 0.5)', fr: 'Valeur entre 0 et 1 (défaut : 0.5)' },
+              description: {
+                en: 'Value between 0 and 1. Empty: 0.8 for pages, 0.7 for posts. The home page stays at 1 unless a custom priority matches it.',
+                fr: 'Valeur entre 0 et 1. Vide : 0.8 pour les pages, 0.7 pour les articles. L’accueil reste à 1 sauf priorité personnalisée.',
+              },
             },
           },
           {

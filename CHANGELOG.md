@@ -26,9 +26,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Scores can move after upgrading.** Keywords are matched as whole words (plural endings accepted):
   "art" is no longer found in "départ", and other inflections such as a feminine form no longer match.
 - Rule messages quote the configured limits instead of the default numbers.
+- **IndexNow users: serve the key at the root.** Submissions now announce `/indexnow-key.txt` (option
+  `indexNowKeyLocation`); add the rewrite shown in the README. The former location under `/api/` only
+  covered URLs under that folder, so pages were not accepted.
+- **The sitemap follows its default frequency and priority.** Settings saved so far carry the frequency
+  "weekly", which now applies to every page except the home page and custom priorities. An empty
+  priority keeps 0.8 for pages and 0.7 for posts.
 
 ### Fixed
 
+- Sitemaps, `robots.txt`, `llms.txt` and the breadcrumb build their URLs from `siteUrl` when no server
+  URL is set in the environment.
+- `sitemap.xml` and `robots.txt` no longer fail when `features.settings` is `false`.
+- A database error answers `503` without caching instead of publishing an empty sitemap or `llms.txt`.
+- The sitemap preview of the settings screen applies exclusions and custom priorities like the XML does.
 - **Custom thresholds now do something.** Title, description, word count, keyword density, Flesch and
   slug limits saved in the SEO settings or passed as `thresholds` were ignored by the rules.
   `keywordDensityMin` remains without effect.

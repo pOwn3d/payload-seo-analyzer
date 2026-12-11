@@ -57,8 +57,14 @@ export async function submitToIndexNow(
   }
 }
 
-function keyLocationFor(siteUrl: string, basePath: string): string {
-  return `${siteUrl.replace(/\/$/, '')}/api${basePath}/indexnow-key.txt`
+/**
+ * Public URL of the key file. IndexNow only accepts URLs located under the folder
+ * of the key file, hence the root of the site by default (the host rewrites it to
+ * the plugin endpoint — see the README).
+ */
+function keyLocationFor(siteUrl: string, location = '/indexnow-key.txt'): string {
+  if (/^https?:\/\//i.test(location)) return location
+  return `${siteUrl.replace(/\/$/, '')}/${location.replace(/^\//, '')}`
 }
 
 // ---------------------------------------------------------------------------
@@ -79,9 +85,9 @@ export function createIndexNowKeyHandler(): PayloadHandler {
 // POST /indexnow-submit — manual batch submit (admin)
 // ---------------------------------------------------------------------------
 export function createIndexNowSubmitHandler(
-  basePath: string,
   targetCollections: string[],
   seoConfig?: SeoConfig,
+  keyLocation?: string,
 ): PayloadHandler {
   return async (req) => {
     try {
@@ -105,7 +111,7 @@ export function createIndexNowSubmitHandler(
         }
       }
 
-      const result = await submitToIndexNow(siteUrl, key, keyLocationFor(siteUrl, basePath), urls)
+      const result = await submitToIndexNow(siteUrl, key, keyLocationFor(siteUrl, keyLocation), urls)
       return Response.json(
         { submitted: urls.length, ...result },
         { headers: { 'Cache-Control': 'no-store' } },
@@ -121,7 +127,10 @@ export function createIndexNowSubmitHandler(
 // ---------------------------------------------------------------------------
 // afterChange hook — auto-submit a document's URL on publish
 // ---------------------------------------------------------------------------
-export function createIndexNowHook(basePath: string, seoConfig?: SeoConfig): CollectionAfterChangeHook {
+export function createIndexNowHook(
+  seoConfig?: SeoConfig,
+  keyLocation?: string,
+): CollectionAfterChangeHook {
   return ({ doc, req, collection }) => {
     try {
       const key = process.env.SEO_INDEXNOW_KEY
@@ -133,7 +142,7 @@ export function createIndexNowHook(basePath: string, seoConfig?: SeoConfig): Col
       const slug = ((doc as { slug?: string })?.slug as string) || ''
       const url = docToUrl(slug, siteUrl, collection?.slug, seoConfig?.collectionRoutes)
       // Fire-and-forget — never block the save on an external ping.
-      void submitToIndexNow(siteUrl, key, keyLocationFor(siteUrl, basePath), [url]).then((r) => {
+      void submitToIndexNow(siteUrl, key, keyLocationFor(siteUrl, keyLocation), [url]).then((r) => {
         if (!r.ok && r.reason !== 'no_key_or_urls') {
           req?.payload?.logger?.warn(`[seo] IndexNow submit failed (${r.status || r.reason})`)
         }

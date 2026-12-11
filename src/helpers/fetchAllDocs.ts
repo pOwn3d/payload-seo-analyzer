@@ -4,6 +4,7 @@
  */
 
 import type { Payload } from 'payload'
+import { hasCollection } from './publicReads.js'
 
 export type DocSourceType = 'collection' | 'global'
 
@@ -34,6 +35,11 @@ export interface FetchAllDocsOptions {
    * Applied best-effort — see the select-less retry below.
    */
   select?: Record<string, true>
+  /**
+   * Throw when a configured collection cannot be read, instead of returning what
+   * was read. For callers that publish the result as the whole site.
+   */
+  strict?: boolean
 }
 
 /** Page size for the internal paginated reads. */
@@ -51,7 +57,7 @@ export async function fetchAllDocs(
   payload: Payload,
   options: FetchAllDocsOptions,
 ): Promise<FetchedDoc[]> {
-  const { collections, globals = [], depth = 1, select } = options
+  const { collections, globals = [], depth = 1, select, strict } = options
   const maxDocs = options.maxDocs ?? options.limit ?? (Number(process.env.SEO_FETCH_MAX_DOCS) || 5000)
   const results: FetchedDoc[] = []
   let reachedCap = false
@@ -59,6 +65,7 @@ export async function fetchAllDocs(
   // Fetch from collections (paginated)
   for (const collectionSlug of collections) {
     if (reachedCap) break
+    if (strict && !hasCollection(payload, collectionSlug)) continue
     try {
       let page = 1
       let hasNextPage = true
@@ -102,7 +109,7 @@ export async function fetchAllDocs(
           // (pages orphelines, liens morts, cannibalisation) désignaient comme
           // problématiques des documents simplement jamais chargés. Un rapport faux est
           // pire qu'un rapport absent : on agit dessus.
-          if (page === 1) throw err
+          if (page === 1 || strict) throw err
           payload.logger?.error(
             `[seo] fetchAllDocs: pagination interrompue sur « ${collectionSlug} » à la page ${page} (${results.length} documents déjà lus). Résultat INCOMPLET — analyses non fiables pour cette collection. ${err instanceof Error ? err.message : err}`,
           )
@@ -118,7 +125,8 @@ export async function fetchAllDocs(
         hasNextPage = !!result.hasNextPage
         page++
       }
-    } catch {
+    } catch (err) {
+      if (strict) throw err
       // Collection might not exist — skip
     }
   }

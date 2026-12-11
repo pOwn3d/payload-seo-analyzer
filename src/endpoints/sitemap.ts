@@ -9,6 +9,9 @@ import type { SeoConfig } from '../types.js'
 import { buildDocPath } from '../helpers/docUrl.js'
 import { fetchAllDocs } from '../helpers/fetchAllDocs.js'
 import { seoCache } from '../cache.js'
+import { resolveSiteUrl } from '../helpers/siteUrl.js'
+import { readSeoSettings, unavailable } from '../helpers/publicReads.js'
+import { isExcludedFromSitemap, sitemapHints, type SitemapSettings } from '../helpers/sitemapRules.js'
 
 /**
  * Cache key base for the rendered XML. Scoped by the collections the handler was
@@ -43,15 +46,6 @@ function escapeXml(str: string): string {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&apos;')
-}
-
-/** Check if a slug matches a pattern (supports trailing wildcard: blog/*) */
-function matchesPattern(slug: string, pattern: string): boolean {
-  if (pattern.endsWith('/*')) {
-    const prefix = pattern.slice(0, -2)
-    return slug === prefix || slug.startsWith(prefix + '/')
-  }
-  return slug === pattern
 }
 
 interface SitemapUrl {
@@ -89,34 +83,15 @@ export function createSitemapHandler(
       const cachedXml = seoCache.get<string>(cacheKey)
       if (typeof cachedXml === 'string') return xmlResponse(cachedXml)
 
-      const serverUrl = process.env.NEXT_PUBLIC_SERVER_URL || ''
-
-      // Read sitemap config from seo-settings
-      const settingsResult = await req.payload.find({
-        collection: 'seo-settings',
-        limit: 1,
-        overrideAccess: true,
-      })
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const config = settingsResult.docs[0] as Record<string, any> | undefined
-      const sitemapConfig = config?.sitemap || {}
-
-      const excludedSlugs: string[] = (sitemapConfig.excludedSlugs || []).map(
-        (entry: { slug: string }) => entry.slug,
-      )
-      const defaultChangefreq: string = sitemapConfig.defaultChangefreq || 'weekly'
-      const defaultPriority: number = sitemapConfig.defaultPriority ?? 0.5
-      const priorityOverrides: Array<{
-        slugPattern: string
-        priority: number
-        changefreq?: string
-      }> = sitemapConfig.priorityOverrides || []
+      const siteUrl = resolveSiteUrl(seoConfig)
+      const sitemapConfig: SitemapSettings = (await readSeoSettings(req.payload))?.sitemap || {}
 
       // Fetch all published documents from target collections
       const allDocs = await fetchAllDocs(req.payload, {
         collections: targetCollections,
         depth: 0,
         maxDocs: sitemapMaxDocs(),
+        strict: true,
       })
 
       const urls: SitemapUrl[] = []
@@ -132,44 +107,16 @@ export function createSitemapHandler(
 
         const slug: string = doc.slug || ''
 
-        // Skip excluded slugs
-        if (excludedSlugs.some((excluded) => matchesPattern(slug, excluded))) continue
+        if (isExcludedFromSitemap(slug, sitemapConfig)) continue
 
-        const isHome = slug === 'home' || slug === ''
         // Prefix by the collection route (posts → /posts/<slug> by default):
         // emitting the bare slug for a `posts` document declares a 404 to
         // Googlebot and wastes crawl budget.
         const path = buildDocPath(slug, collectionSlug, seoConfig?.collectionRoutes)
-
-        // Determine priority and changefreq
-        let priority = defaultPriority
-        let changefreq = defaultChangefreq
-
-        // Home page always gets highest priority
-        if (isHome) {
-          priority = 1.0
-          changefreq = 'weekly'
-        } else if (collectionSlug === 'posts') {
-          // Blog posts default to slightly higher priority than generic default
-          priority = Math.max(priority, 0.7)
-          changefreq = 'weekly'
-        } else {
-          // Pages default
-          priority = Math.max(priority, 0.8)
-          changefreq = 'monthly'
-        }
-
-        // Apply priority overrides from settings
-        for (const override of priorityOverrides) {
-          if (matchesPattern(slug, override.slugPattern)) {
-            priority = override.priority
-            if (override.changefreq) changefreq = override.changefreq
-            break
-          }
-        }
+        const { priority, changefreq } = sitemapHints(slug, collectionSlug, sitemapConfig)
 
         urls.push({
-          loc: `${serverUrl}${path}`,
+          loc: `${siteUrl}${path}`,
           lastmod: doc.updatedAt
             ? new Date(doc.updatedAt).toISOString().split('T')[0]
             : undefined,
@@ -196,12 +143,9 @@ export function createSitemapHandler(
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Internal server error'
       req.payload.logger.error(`[seo] sitemap.xml generation error: ${message}`)
-      return new Response(
+      return unavailable(
         '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"></urlset>',
-        {
-          headers: { 'Content-Type': 'application/xml' },
-          status: 500,
-        },
+        'application/xml',
       )
     }
   }

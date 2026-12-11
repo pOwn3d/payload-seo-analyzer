@@ -21,6 +21,8 @@ import type { Payload, PayloadHandler } from 'payload'
 import { buildDocPath } from '../helpers/docUrl.js'
 import { seoCache } from '../cache.js'
 import type { SeoConfig } from '../types.js'
+import { resolveSiteUrl } from '../helpers/siteUrl.js'
+import { hasCollection, unavailable } from '../helpers/publicReads.js'
 
 /**
  * Cache key bases for the three rendered documents, scoped by the collections the
@@ -40,10 +42,6 @@ function escapeXml(str: string): string {
     .replace(/'/g, '&apos;')
 }
 
-function resolveSiteUrl(seoConfig?: SeoConfig): string {
-  return (seoConfig?.siteUrl || process.env.NEXT_PUBLIC_SERVER_URL || process.env.PAYLOAD_PUBLIC_SERVER_URL || '').replace(/\/$/, '')
-}
-
 /**
  * Site-relative path of a document. Delegates to the shared builder so these
  * sitemaps carry the same collection route prefix as sitemap.xml, the canonical
@@ -53,9 +51,8 @@ function docPath(slug: string, collection?: string, seoConfig?: SeoConfig): stri
   return buildDocPath(slug, collection, seoConfig?.collectionRoutes)
 }
 
-function xmlResponse(xml: string, status = 200): Response {
+function xmlResponse(xml: string): Response {
   return new Response(xml, {
-    status,
     headers: { 'Content-Type': 'application/xml', 'Cache-Control': 'public, max-age=3600, s-maxage=3600' },
   })
 }
@@ -101,32 +98,30 @@ async function eachPublishedDoc(
   const MAX = Math.max(1, parseInt(process.env.SEO_SITEMAP_MAX_DOCS || '5000', 10) || 5000)
   let count = 0
   for (const collection of collections) {
-    try {
-      let page = 1
-      let hasMore = true
-      while (hasMore) {
-        const res = await payload.find({ collection, limit: BATCH, page, depth, overrideAccess: true })
-        for (const doc of res.docs as Record<string, unknown>[]) {
-          // EVERY document read counts against the cap, filtered ones included — the cap
-          // bounds the WORK this anonymous endpoint does, not the size of its output.
-          // Counting only emitted documents (the previous order, with the two `continue`
-          // ahead of this test) meant a corpus of drafts or noindex pages was paginated in
-          // full, at depth 1, whatever SEO_SITEMAP_MAX_DOCS said. `fetchAllDocs` counts the
-          // same way.
-          if (count >= MAX) return
-          count++
-          if (doc._status === 'draft') continue
-          // Same noindex filter as sitemap.xml / llms.txt: news, image and video
-          // sitemaps are public too.
-          if (doc.noindex === true || (doc.meta as Record<string, unknown> | undefined)?.noindex === true) continue
-          onDoc(doc, collection)
-        }
-        hasMore = res.hasNextPage
-        page++
-        await new Promise((resolve) => setImmediate(resolve))
+    // A target the app does not define is skipped; a failed read is not.
+    if (!hasCollection(payload, collection)) continue
+    let page = 1
+    let hasMore = true
+    while (hasMore) {
+      const res = await payload.find({ collection, limit: BATCH, page, depth, overrideAccess: true })
+      for (const doc of res.docs as Record<string, unknown>[]) {
+        // EVERY document read counts against the cap, filtered ones included — the cap
+        // bounds the WORK this anonymous endpoint does, not the size of its output.
+        // Counting only emitted documents (the previous order, with the two `continue`
+        // ahead of this test) meant a corpus of drafts or noindex pages was paginated in
+        // full, at depth 1, whatever SEO_SITEMAP_MAX_DOCS said. `fetchAllDocs` counts the
+        // same way.
+        if (count >= MAX) return
+        count++
+        if (doc._status === 'draft') continue
+        // Same noindex filter as sitemap.xml / llms.txt: news, image and video
+        // sitemaps are public too.
+        if (doc.noindex === true || (doc.meta as Record<string, unknown> | undefined)?.noindex === true) continue
+        onDoc(doc, collection)
       }
-    } catch {
-      // collection may not exist — skip
+      hasMore = res.hasNextPage
+      page++
+      await new Promise((resolve) => setImmediate(resolve))
     }
   }
 }
@@ -179,7 +174,7 @@ export function createNewsSitemapHandler(targetCollections: string[], seoConfig?
       return xmlResponse(xml)
     } catch (error) {
       req.payload.logger.error(`[seo] sitemap-news error: ${error instanceof Error ? error.message : 'unknown'}`)
-      return xmlResponse('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"></urlset>', 500)
+      return unavailable('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"></urlset>', 'application/xml')
     }
   }
 }
@@ -215,7 +210,7 @@ export function createImageSitemapHandler(targetCollections: string[], seoConfig
       return xmlResponse(xml)
     } catch (error) {
       req.payload.logger.error(`[seo] sitemap-images error: ${error instanceof Error ? error.message : 'unknown'}`)
-      return xmlResponse('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"></urlset>', 500)
+      return unavailable('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"></urlset>', 'application/xml')
     }
   }
 }
@@ -268,7 +263,7 @@ export function createVideoSitemapHandler(targetCollections: string[], seoConfig
       return xmlResponse(xml)
     } catch (error) {
       req.payload.logger.error(`[seo] sitemap-video error: ${error instanceof Error ? error.message : 'unknown'}`)
-      return xmlResponse('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"></urlset>', 500)
+      return unavailable('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"></urlset>', 'application/xml')
     }
   }
 }

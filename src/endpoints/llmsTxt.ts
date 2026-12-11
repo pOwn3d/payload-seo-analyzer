@@ -15,6 +15,8 @@ import type { PayloadHandler } from 'payload'
 import { buildDocPath } from '../helpers/docUrl.js'
 import type { SeoConfig } from '../types.js'
 import { fetchAllDocs } from '../helpers/fetchAllDocs.js'
+import { resolveSiteUrl } from '../helpers/siteUrl.js'
+import { unavailable } from '../helpers/publicReads.js'
 
 /** Recommended max size for llms.txt (~8 KB per llmstxt.org guidance). */
 const MAX_BYTES = 8 * 1024
@@ -101,12 +103,7 @@ export function createLlmsTxtHandler(
     }
 
     try {
-      const siteUrl = (
-        seoConfig?.siteUrl ||
-        process.env.NEXT_PUBLIC_SERVER_URL ||
-        process.env.PAYLOAD_PUBLIC_SERVER_URL ||
-        ''
-      ).replace(/\/$/, '')
+      const siteUrl = resolveSiteUrl(seoConfig)
       const siteName = resolveSiteName(seoConfig, siteUrl)
       const siteDescription = (seoConfig as { siteDescription?: string } | undefined)?.siteDescription
 
@@ -114,6 +111,7 @@ export function createLlmsTxtHandler(
         collections: targetCollections,
         depth: 0,
         maxDocs: 1000,
+        strict: true,
       })
 
       // Group indexable docs by collection → one section per collection.
@@ -147,10 +145,7 @@ export function createLlmsTxtHandler(
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Internal server error'
       req.payload.logger.error(`[seo] llms.txt generation error: ${message}`)
-      return new Response('# Error generating llms.txt\n', {
-        headers: { 'Content-Type': 'text/plain; charset=utf-8' },
-        status: 500,
-      })
+      return unavailable('# Error generating llms.txt\n', 'text/plain; charset=utf-8')
     }
   }
 }

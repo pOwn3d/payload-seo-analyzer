@@ -158,6 +158,12 @@ export interface SeoPluginConfig {
    */
   collectionRoutes?: CollectionRoutes
   /**
+   * Public location of the IndexNow key file, as a path or a URL.
+   * Default: `/indexnow-key.txt`. Only the pages located under its folder can be
+   * submitted, and the app has to serve it there (a rewrite to the plugin endpoint).
+   */
+  indexNowKeyLocation?: string
+  /**
    * Secret header value for the seo-logs POST endpoint. If set, POST requests must carry the
    * `X-SEO-Secret` header with this value — which is what lets a host's 404 middleware log hits
    * from ANONYMOUS visitors. If not set, POST requires an SEO-admin session (the same gate as the
@@ -440,7 +446,7 @@ export const seoAnalyzerPlugin =
               ...updated.hooks,
               afterChange: [
                 ...(Array.isArray(existingHooks) ? existingHooks : [existingHooks]),
-                createIndexNowHook(basePath, seoConfig),
+                createIndexNowHook(seoConfig, pluginConfig.indexNowKeyLocation),
               ],
             }
           }
@@ -642,7 +648,7 @@ export const seoAnalyzerPlugin =
       {
         path: `${basePath}/breadcrumb`,
         method: 'get',
-        handler: createBreadcrumbHandler(targetCollections),
+        handler: createBreadcrumbHandler(targetCollections, seoConfig),
       },
       // The dashboard's own edits (inline meta, cornerstone, reviewed, CTR suggestion)
       {
@@ -744,7 +750,7 @@ export const seoAnalyzerPlugin =
     if (features.indexNow) {
       pluginEndpoints.push(
         { path: `${basePath}/indexnow-key.txt`, method: 'get', handler: createIndexNowKeyHandler() },
-        { path: `${basePath}/indexnow-submit`, method: 'post', handler: withRateLimit(createIndexNowSubmitHandler(basePath, targetCollections, seoConfig)) },
+        { path: `${basePath}/indexnow-submit`, method: 'post', handler: withRateLimit(createIndexNowSubmitHandler(targetCollections, seoConfig, pluginConfig.indexNowKeyLocation)) },
       )
     }
 
@@ -805,7 +811,7 @@ export const seoAnalyzerPlugin =
       {
         path: `${basePath}/robots.txt`,
         method: 'get' as const,
-        handler: createRobotsHandler(targetCollections),
+        handler: createRobotsHandler(targetCollections, seoConfig),
       },
       {
         path: `${basePath}/robots.txt`,

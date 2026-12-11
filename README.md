@@ -104,6 +104,32 @@ pnpm dev
 
 Open `/admin/seo` for the dashboard, or edit any page or post to see the score in the sidebar.
 
+### Serve the public files at the root of your site
+
+The sitemaps, `robots.txt`, `llms.txt` and the IndexNow key are Payload endpoints, so they live under
+`/api/seo-plugin/`. Search engines look for them at the root: add the rewrites to your `next.config`.
+
+```js
+const nextConfig = {
+  async rewrites() {
+    return [
+      'robots.txt',
+      'sitemap.xml',
+      'sitemap-news.xml',
+      'sitemap-images.xml',
+      'sitemap-video.xml',
+      'llms.txt',
+      'indexnow-key.txt',
+    ].map((file) => ({ source: `/${file}`, destination: `/api/seo-plugin/${file}` }))
+  },
+}
+```
+
+A file of the same name in `public/` or an `app/robots.ts` / `app/sitemap.ts` route wins over a
+rewrite: remove it, or keep it and drop that line. Use your `endpointBasePath` if you changed it. Set
+`siteUrl` (or `NEXT_PUBLIC_SERVER_URL`), otherwise these files list relative URLs. When the database
+cannot be read they answer `503` without caching, rather than an empty list.
+
 ### Frontend metadata and JSON-LD
 
 The same URL rules the sitemap uses are exported as pure functions, safe to call from a Server Component
@@ -148,6 +174,7 @@ Every field of `SeoPluginConfig`. All are optional.
 | `locale` | `'fr' \| 'en'` | `'fr'` | Language of the analysis (readability, stop words, check messages), in the editor sidebar and on the dashboard alike. The plugin's own interface follows the Payload admin language instead. |
 | `localeMapping` | `Record<string, 'fr' \| 'en'>` | — | Maps your Payload locale codes onto the analysis locale. |
 | `collectionRoutes` | `Record<string, string>` | `{ posts: 'posts' }` | Public route prefix per collection, used by every URL the plugin generates. Set `{ posts: '' }` if posts are served flat at `/<slug>`. |
+| `indexNowKeyLocation` | `string` | `/indexnow-key.txt` | Public path or URL of the IndexNow key file. Only pages under its folder can be submitted. |
 | `knownRoutes` | `string[]` | `[]` | Dynamic routes with no matching document slug, so they are not reported as broken links or orphans. |
 | `features` | `SeoFeatures` | see below | Per-feature on/off switches. |
 | `disabledRules` | `RuleGroup[]` | `[]` | Rule groups to skip entirely. |
@@ -284,7 +311,7 @@ analyzer sidebar, the `validate` endpoint and the meta fields are always active.
 | `SEO_SITEMAP_MAX_DOCS` | `5000` | Document cap for the news/image/video sitemaps. Counts every document **read**, filtered ones included. |
 | `SEO_LOGS_MAX_ROWS` | `5000` | Ceiling on the rows `POST /seo-logs` may create. Past it, known URLs keep incrementing but no new path is recorded. |
 | `SEO_LLMS_TXT` | — | `1` enables `/llms.txt`; it returns 404 otherwise. |
-| `SEO_INDEXNOW_KEY` | — | IndexNow key, served at `/indexnow-key.txt`. Required by the `indexNow` feature. |
+| `SEO_INDEXNOW_KEY` | — | IndexNow key, served at `/api/seo-plugin/indexnow-key.txt` (rewrite it to the root). Required by the `indexNow` feature. |
 | `GSC_OAUTH_CLIENT_ID` / `GSC_OAUTH_CLIENT_SECRET` | — | Google Cloud OAuth client for the `gscApi` feature. |
 | `SEO_GSC_ENCRYPTION_KEY` | — | 32-byte key encrypting the stored GSC tokens (AES-256-GCM). Strongly recommended. |
 | `GOOGLE_PAGESPEED_API_KEY` / `PAGESPEED_API_KEY` | — | PageSpeed Insights key for Core Web Vitals; raises the quota. |
