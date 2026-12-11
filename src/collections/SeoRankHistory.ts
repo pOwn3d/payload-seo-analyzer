@@ -19,9 +19,9 @@ export function createSeoRankHistoryCollection(): CollectionConfig {
     },
     access: {
       read: ({ req }) => isSeoPanelUser(req),
-      create: ({ req }) => isSeoPanelUser(req) && req.user?.role === 'admin',
-      update: ({ req }) => isSeoPanelUser(req) && req.user?.role === 'admin',
-      delete: ({ req }) => isSeoPanelUser(req) && req.user?.role === 'admin',
+      create: async ({ req }) => (await isSeoPanelUser(req)) && req.user?.role === 'admin',
+      update: async ({ req }) => (await isSeoPanelUser(req)) && req.user?.role === 'admin',
+      delete: async ({ req }) => (await isSeoPanelUser(req)) && req.user?.role === 'admin',
     },
     timestamps: false,
     fields: [

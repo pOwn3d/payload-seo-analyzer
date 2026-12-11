@@ -47,7 +47,7 @@ export function createRedirectsHandler(
   allowExternalRedirects = false,
 ): PayloadHandler {
   return async (req) => {
-    if (!isSeoPanelUser(req)) {
+    if (!(await isSeoPanelUser(req))) {
       return Response.json({ error: 'Unauthorized' }, { status: 401 })
     }
 
@@ -85,7 +85,7 @@ export function createRedirectsHandler(
 
       // DELETE — Single or bulk delete (admin only)
       if (method === 'DELETE') {
-        if (!isAdmin(req)) {
+        if (!(await isAdmin(req))) {
           return Response.json({ error: 'Admin access required' }, { status: 403 })
         }
         const deleteBody = await parseJsonBody(req)
@@ -123,7 +123,7 @@ export function createRedirectsHandler(
 
       // PATCH — Update a single redirect (admin only — redirects control SEO traffic routing)
       if (method === 'PATCH') {
-        if (!isAdmin(req)) {
+        if (!(await isAdmin(req))) {
           return Response.json({ error: 'Admin access required' }, { status: 403 })
         }
         const patchBody = await parseJsonBody(req)
@@ -170,7 +170,7 @@ export function createRedirectsHandler(
 
       // POST — Bulk import (admin only)
       if (method === 'POST') {
-        if (!isAdmin(req)) {
+        if (!(await isAdmin(req))) {
           return Response.json({ error: 'Admin access required' }, { status: 403 })
         }
         const body = await parseJsonBody(req)

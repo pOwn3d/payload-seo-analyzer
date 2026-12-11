@@ -262,7 +262,7 @@ export async function deliverAlertDigest(
 export function createAlertsDigestHandler(): PayloadHandler {
   return async (req) => {
     try {
-      if (!isAdmin(req)) return Response.json({ error: 'Forbidden' }, { status: 403 })
+      if (!(await isAdmin(req))) return Response.json({ error: 'Forbidden' }, { status: 403 })
       const cfg = getAlertConfig()
       const digest = await buildAlertDigest(req.payload, cfg)
       return Response.json(
@@ -292,7 +292,7 @@ export function createAlertsDigestHandler(): PayloadHandler {
 export function createAlertsRunHandler(siteUrl?: string): PayloadHandler {
   return async (req) => {
     try {
-      if (!isAdmin(req)) return Response.json({ error: 'Forbidden' }, { status: 403 })
+      if (!(await isAdmin(req))) return Response.json({ error: 'Forbidden' }, { status: 403 })
       const cfg = getAlertConfig()
       const digest = await buildAlertDigest(req.payload, cfg)
       const delivery = await deliverAlertDigest(req.payload, digest, cfg, siteUrl)

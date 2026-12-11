@@ -97,7 +97,7 @@ function extractDocContent(doc: Record<string, unknown>): string {
 export function createAiRewriteHandler(targetCollections?: string[]): PayloadHandler {
   return async (req) => {
     try {
-      if (!isSeoPanelUser(req)) {
+      if (!(await isSeoPanelUser(req))) {
         return Response.json({ error: 'Unauthorized' }, { status: 401 })
       }
 

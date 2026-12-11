@@ -21,11 +21,11 @@ export function createRedirectHandler(
   allowExternalRedirects = false,
 ): PayloadHandler {
   return async (req) => {
-    if (!isSeoPanelUser(req)) {
+    if (!(await isSeoPanelUser(req))) {
       return Response.json({ error: 'Unauthorized' }, { status: 401 })
     }
 
-    if (!isAdmin(req)) {
+    if (!(await isAdmin(req))) {
       return Response.json({ error: 'Admin access required' }, { status: 403 })
     }
 

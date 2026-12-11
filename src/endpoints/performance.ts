@@ -117,7 +117,7 @@ import { isSeoAdminRequest as isAdmin, isSeoPanelUser } from '../helpers/isAdmin
 export function createPerformanceHandler(): PayloadHandler {
   return async (req) => {
     try {
-      if (!isSeoPanelUser(req)) {
+      if (!(await isSeoPanelUser(req))) {
         return Response.json({ error: 'Unauthorized' }, { status: 401 })
       }
 
@@ -257,7 +257,7 @@ export function createPerformanceHandler(): PayloadHandler {
       // POST — Import performance data (admin only)
       // =======================================================================
       if (method === 'POST') {
-        if (!isAdmin(req)) {
+        if (!(await isAdmin(req))) {
           return Response.json({ error: 'Admin access required' }, { status: 403 })
         }
         const body = await parseJsonBody(req)

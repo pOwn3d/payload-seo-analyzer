@@ -152,7 +152,7 @@ function extractDocText(doc: any): string {
 export function createKeywordResearchHandler(targetCollections: string[], globals: string[] = []): PayloadHandler {
   return async (req) => {
     try {
-      if (!isSeoPanelUser(req)) {
+      if (!(await isSeoPanelUser(req))) {
         return Response.json({ error: 'Unauthorized' }, { status: 401 })
       }
 
@@ -160,7 +160,7 @@ export function createKeywordResearchHandler(targetCollections: string[], global
       // Cache-busting forces the full site-wide recomputation this endpoint caches,
       // so it is reserved to SEO admins — the same gate as /audit?nocache=1. A panel
       // user without the role silently gets the cached result instead of a 403.
-      const noCache = url.searchParams.get('nocache') === '1' && isSeoAdminRequest(req)
+      const noCache = url.searchParams.get('nocache') === '1' && (await isSeoAdminRequest(req))
       // Locale-scoped: content differs per locale, so cache must not collide across locales.
       const reqLocale = safeCacheLocale(req)
       const CACHE_KEY = reqLocale ? `keyword-research:${reqLocale}` : 'keyword-research'

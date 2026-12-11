@@ -19,7 +19,7 @@ import { isSeoAdminRequest as isAdmin } from '../helpers/isAdmin.js'
 export function createSeoHealthHandler(basePath: string, seoConfig?: SeoConfig): PayloadHandler {
   return async (req) => {
     try {
-      if (!isAdmin(req)) return Response.json({ error: 'Forbidden' }, { status: 403 })
+      if (!(await isAdmin(req))) return Response.json({ error: 'Forbidden' }, { status: 403 })
 
       // --- Env configuration (booleans only, never the values) ---
       const config = {

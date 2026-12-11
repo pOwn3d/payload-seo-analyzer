@@ -96,7 +96,7 @@ export function createSeoLogsHandler(seoLogsSecret?: string): PayloadHandler {
           // let every editor/author/viewer write rows the collection refuses them, and
           // contradicted the option's own contract ("POST requires authenticated admin user").
           // Hosts that want anonymous 404 middleware to log must set `seoLogsSecret`.
-          if (!isAdmin(req)) {
+          if (!(await isAdmin(req))) {
             return Response.json({ error: 'Unauthorized' }, { status: 401 })
           }
         }
@@ -194,13 +194,13 @@ export function createSeoLogsHandler(seoLogsSecret?: string): PayloadHandler {
     }
 
     // GET & DELETE: Require auth
-    if (!isSeoPanelUser(req)) {
+    if (!(await isSeoPanelUser(req))) {
       return Response.json({ error: 'Unauthorized' }, { status: 401 })
     }
 
     // DELETE: Clear or ignore logs (admin only)
     if (method === 'DELETE') {
-      if (!isAdmin(req)) {
+      if (!(await isAdmin(req))) {
         return Response.json({ error: 'Admin access required' }, { status: 403 })
       }
       try {

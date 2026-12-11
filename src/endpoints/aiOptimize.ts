@@ -40,6 +40,7 @@ import {
 import type { SeoConfig } from '../types.js'
 import { isSeoAdminRequest, isSeoPanelUser } from '../helpers/isAdmin.js'
 import { contentLocale } from '../helpers/draftSafeUpdate.js'
+import { readAccessOpts } from '../helpers/readAccess.js'
 import { DEFAULT_AI_MODEL } from '../helpers/aiModel.js'
 
 // Server-side rule bounds — match the SEO engine's expectations so applied values are compliant.
@@ -229,6 +230,8 @@ export async function optimizeDocMeta(
     locale?: string
     /** Scan the latest version rather than the published one. */
     draft?: boolean
+    /** Who the document is read as (see helpers/readAccess). */
+    access: ReturnType<typeof readAccessOpts>
   },
 ): Promise<OptimizeMetaResult> {
   const { collection, id, mergedConfig } = opts
@@ -239,7 +242,7 @@ export async function optimizeDocMeta(
       collection,
       id,
       depth: 1,
-      overrideAccess: true,
+      ...opts.access,
       draft: opts.draft,
       ...(opts.locale ? { locale: opts.locale, fallbackLocale: false as const } : {}),
     })) as Record<string, unknown>
@@ -330,7 +333,7 @@ export function createAiOptimizeHandler(
 ): PayloadHandler {
   return async (req) => {
     try {
-      if (!isSeoPanelUser(req)) {
+      if (!(await isSeoPanelUser(req))) {
         return Response.json({ error: 'Unauthorized' }, { status: 401 })
       }
 
@@ -360,7 +363,8 @@ export function createAiOptimizeHandler(
         model: process.env.SEO_AI_MODEL,
         locale: contentLocale(req),
         // An SEO admin may apply the result, which then lands on the latest version.
-        draft: isSeoAdminRequest(req),
+        draft: await isSeoAdminRequest(req),
+        access: readAccessOpts(req),
       })
 
       if (!r.ok) {

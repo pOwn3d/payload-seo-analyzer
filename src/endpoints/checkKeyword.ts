@@ -13,7 +13,7 @@ import { isSeoPanelUser } from '../helpers/isAdmin.js'
 export function createCheckKeywordHandler(collections: string[], globals: string[] = []): PayloadHandler {
   return async (req) => {
     try {
-      if (!isSeoPanelUser(req)) {
+      if (!(await isSeoPanelUser(req))) {
         return Response.json({ error: 'Unauthorized' }, { status: 401 })
       }
 

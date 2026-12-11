@@ -38,7 +38,7 @@ function pickFields(input: unknown): Record<string, unknown> {
 export function createApplyFieldsHandler(targetCollections: string[]): PayloadHandler {
   return async (req) => {
     try {
-      if (!isSeoPanelUser(req)) return Response.json({ error: 'Unauthorized' }, { status: 401 })
+      if (!(await isSeoPanelUser(req))) return Response.json({ error: 'Unauthorized' }, { status: 401 })
 
       const body = await parseJsonBody(req)
       const collection = typeof body.collection === 'string' ? body.collection : ''

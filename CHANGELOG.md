@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+**Check before upgrading:** on a users collection that declares a `role` or `roles` field, give the
+`admin` value to the accounts that must stay SEO administrators; an empty field no longer counts.
+
+### Security
+
+- **The collection's `access.admin` is now evaluated** by the plugin's endpoints, admin views and
+  collections, as Payload does for its own panel.
+- **The role fallback depends on the declared fields, not on the value.** It applies only to a
+  collection with no `role`/`roles` field.
+- **`SEO_STRICT_READ_ACCESS=1` is honoured by `ai-optimize`, `ai-optimize-bulk`, `ai-content-brief`
+  and `content-grade`**, which refuse a document the caller cannot read.
+- The `access` functions of the plugin's collections now return a promise. Payload awaits them; if
+  you compose those of an exported collection factory yourself, `await` them too.
+
 ### Fixed
 
 - **Applying metadata no longer unpublishes a page.** Bulk apply, inline meta editing, cornerstone

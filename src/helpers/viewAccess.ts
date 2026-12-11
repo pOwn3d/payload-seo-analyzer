@@ -29,7 +29,7 @@ function adminPath(root: string, sub: string): string {
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function seoViewRedirectTarget(initPageResult: any): string | null {
+export async function seoViewRedirectTarget(initPageResult: any): Promise<string | null> {
   const req = initPageResult?.req
   const config = req?.payload?.config
   const root = typeof config?.routes?.admin === 'string' ? config.routes.admin : '/admin'
@@ -40,6 +40,6 @@ export function seoViewRedirectTarget(initPageResult: any): string | null {
   // Anonymous → log in. Authenticated somewhere else → unauthorized, which is what
   // Payload's own `handleAuthRedirect` does for a user without admin access.
   if (!req?.user) return adminPath(root, login)
-  if (!isSeoPanelUser(req)) return adminPath(root, unauthorized)
+  if (!(await isSeoPanelUser(req))) return adminPath(root, unauthorized)
   return null
 }

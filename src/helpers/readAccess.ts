@@ -1,6 +1,7 @@
 /**
  * Read-access options for SINGLE-DOCUMENT, user-facing reads (validate, generate,
- * breadcrumb, schema-generator, ai-rewrite).
+ * breadcrumb, schema-generator, ai-rewrite, ai-optimize, ai-optimize-bulk,
+ * ai-content-brief, content-grade).
  *
  * Opt-in strict mode (`SEO_STRICT_READ_ACCESS=1`) respects the caller's collection
  * and field-level access control (`overrideAccess: false` + `user`). The default

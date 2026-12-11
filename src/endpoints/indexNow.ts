@@ -85,7 +85,7 @@ export function createIndexNowSubmitHandler(
 ): PayloadHandler {
   return async (req) => {
     try {
-      if (!isAdmin(req)) return Response.json({ error: 'Forbidden' }, { status: 403 })
+      if (!(await isAdmin(req))) return Response.json({ error: 'Forbidden' }, { status: 403 })
       const key = process.env.SEO_INDEXNOW_KEY
       const siteUrl = resolveGscSiteUrl(seoConfig)
       if (!key) return Response.json({ error: 'SEO_INDEXNOW_KEY not configured.' }, { status: 400 })

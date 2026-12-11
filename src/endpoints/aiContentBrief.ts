@@ -14,6 +14,7 @@
 import type { PayloadHandler } from 'payload'
 import type { SeoConfig } from '../types.js'
 import { parseJsonBody } from '../helpers/parseBody.js'
+import { readAccessOpts } from '../helpers/readAccess.js'
 import { fetchWithRetry } from '../helpers/fetchWithRetry.js'
 import { extractDocContent } from '../helpers/extractDocContent.js'
 import { isSeoPanelUser } from '../helpers/isAdmin.js'
@@ -138,7 +139,7 @@ export function createAiContentBriefHandler(
 ): PayloadHandler {
   return async (req) => {
     try {
-      if (!isSeoPanelUser(req)) return Response.json({ error: 'Unauthorized' }, { status: 401 })
+      if (!(await isSeoPanelUser(req))) return Response.json({ error: 'Unauthorized' }, { status: 401 })
 
       const body = await parseJsonBody(req)
       const keyword = typeof body.keyword === 'string' ? body.keyword.trim() : ''
@@ -167,12 +168,15 @@ export function createAiContentBriefHandler(
       const collection = typeof body.collection === 'string' ? body.collection : undefined
       const id = body.id != null ? String(body.id) : undefined
       if (collection && id && (!targetCollections || targetCollections.includes(collection))) {
+        const access = readAccessOpts(req)
         try {
-          const doc = (await req.payload.findByID({ collection, id, depth: 1, overrideAccess: true })) as Record<string, unknown>
+          const doc = (await req.payload.findByID({ collection, id, depth: 1, ...access })) as Record<string, unknown>
           pageTitle = (doc.title as string) || undefined
           existingContent = extractDocContent(doc).text || undefined
         } catch {
-          // ignore — brief without page context
+          // Strict mode: a document the caller cannot read is refused outright.
+          if (!access.overrideAccess) return Response.json({ error: 'Document not found' }, { status: 404 })
+          // Otherwise the document does not exist — brief without page context.
         }
       }
 

@@ -42,7 +42,7 @@ import { isSeoPanelUser } from '../helpers/isAdmin.js'
 export function createGscStatusHandler(basePath: string, seoConfig?: SeoConfig): PayloadHandler {
   return async (req) => {
     try {
-      if (!isSeoPanelUser(req)) return Response.json({ error: 'Unauthorized' }, { status: 401 })
+      if (!(await isSeoPanelUser(req))) return Response.json({ error: 'Unauthorized' }, { status: 401 })
       const cfg = getOAuthConfig(basePath, seoConfig)
       const doc = await getOrCreateAuthDoc(req.payload)
       return Response.json(
@@ -70,7 +70,7 @@ export function createGscStatusHandler(basePath: string, seoConfig?: SeoConfig):
 export function createGscAuthStartHandler(basePath: string, seoConfig?: SeoConfig): PayloadHandler {
   return async (req) => {
     try {
-      if (!isAdmin(req)) return Response.json({ error: 'Forbidden' }, { status: 403 })
+      if (!(await isAdmin(req))) return Response.json({ error: 'Forbidden' }, { status: 403 })
       const cfg = getOAuthConfig(basePath, seoConfig)
       if (!cfg) {
         return Response.json(
@@ -132,7 +132,7 @@ export function createGscCallbackHandler(basePath: string, seoConfig?: SeoConfig
       )
     try {
       // The callback is hit by a browser redirect; require an authenticated admin session.
-      if (!isAdmin(req)) {
+      if (!(await isAdmin(req))) {
         return htmlPage('Connection failed', 'You must be signed in as an admin to connect Google Search Console.')
       }
       const cfg = getOAuthConfig(basePath, seoConfig)
@@ -209,7 +209,7 @@ export function createGscCallbackHandler(basePath: string, seoConfig?: SeoConfig
 export function createGscDataHandler(basePath: string, seoConfig?: SeoConfig): PayloadHandler {
   return async (req) => {
     try {
-      if (!isAdmin(req)) return Response.json({ error: 'Forbidden' }, { status: 403 })
+      if (!(await isAdmin(req))) return Response.json({ error: 'Forbidden' }, { status: 403 })
       const cfg = getOAuthConfig(basePath, seoConfig)
       if (!cfg) return Response.json({ error: 'GSC OAuth not configured.' }, { status: 400 })
 
@@ -272,7 +272,7 @@ export function createGscDataHandler(basePath: string, seoConfig?: SeoConfig): P
 export function createGscDisconnectHandler(): PayloadHandler {
   return async (req) => {
     try {
-      if (!isAdmin(req)) return Response.json({ error: 'Forbidden' }, { status: 403 })
+      if (!(await isAdmin(req))) return Response.json({ error: 'Forbidden' }, { status: 403 })
       const doc = await getOrCreateAuthDoc(req.payload)
       await req.payload.update({
         collection: AUTH_COLLECTION,

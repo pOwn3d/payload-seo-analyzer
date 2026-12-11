@@ -122,7 +122,7 @@ Rules:
 export function createAltTextAuditHandler(uploadsCollection: string): PayloadHandler {
   return async (req) => {
     try {
-      if (!isAdmin(req)) return Response.json({ error: 'Forbidden' }, { status: 403 })
+      if (!(await isAdmin(req))) return Response.json({ error: 'Forbidden' }, { status: 403 })
 
       const url = new URL(req.url as string)
       const limit = Math.min(200, Math.max(1, parseInt(url.searchParams.get('limit') || '50', 10)))
@@ -167,7 +167,7 @@ export function createAltTextAuditHandler(uploadsCollection: string): PayloadHan
 export function createAiAltTextHandler(uploadsCollection: string, seoConfig?: SeoConfig): PayloadHandler {
   return async (req) => {
     try {
-      if (!isAdmin(req)) return Response.json({ error: 'Forbidden' }, { status: 403 })
+      if (!(await isAdmin(req))) return Response.json({ error: 'Forbidden' }, { status: 403 })
 
       const body = await parseJsonBody(req)
       // The target collection is NOT taken from the body: `findByID` and

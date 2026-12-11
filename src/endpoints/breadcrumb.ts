@@ -54,7 +54,7 @@ function humanize(segment: string): string {
 export function createBreadcrumbHandler(targetCollections: string[]): PayloadHandler {
   return async (req) => {
     try {
-      if (!isSeoPanelUser(req)) {
+      if (!(await isSeoPanelUser(req))) {
         return Response.json({ error: 'Unauthorized' }, { status: 401 })
       }
 

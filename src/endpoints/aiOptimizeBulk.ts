@@ -20,6 +20,7 @@ import { loadMergedConfig } from '../helpers/loadMergedConfig.js'
 import { optimizeDocMeta } from './aiOptimize.js'
 import { truncateWords } from '../helpers/metaGeneration.js'
 import { contentLocale, draftSafeUpdate } from '../helpers/draftSafeUpdate.js'
+import { readAccessOpts } from '../helpers/readAccess.js'
 
 const TITLE_MAX = 70
 const DESC_MAX = 160
@@ -53,7 +54,7 @@ export function createAiOptimizeBulkHandler(
 ): PayloadHandler {
   return async (req) => {
     try {
-      if (!isAdmin(req)) return Response.json({ error: 'Forbidden' }, { status: 403 })
+      if (!(await isAdmin(req))) return Response.json({ error: 'Forbidden' }, { status: 403 })
 
       const body = await parseJsonBody(req)
       const rawIds = Array.isArray(body.ids) ? (body.ids as unknown[]).map(String) : []
@@ -150,6 +151,7 @@ export function createAiOptimizeBulkHandler(
             locale: contentLocale(req),
             // Admin-only endpoint: scan what the write below will be applied to.
             draft: true,
+            access: readAccessOpts(req),
           })
           if (!r.ok || !r.current || !r.suggestions) {
             results.push({

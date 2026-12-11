@@ -268,7 +268,7 @@ analyzer sidebar, the `validate` endpoint and the meta fields are always active.
 | `SEO_REQUIRE_ADMIN_ROLE` | — | `1` disables the fail-open in `isSeoAdmin`, requiring an explicit `admin` role. |
 | `SEO_ADMIN_USER_COLLECTIONS` | `config.admin.user` | Comma-separated collection slugs accepted as admin-panel users. Only needed if several collections may reach the panel. |
 | `SEO_AUDIT_MIN_REFRESH_MS` | `300000` | Minimum delay between two manual (`?nocache=1`) rebuilds of the site-wide audit. |
-| `SEO_STRICT_READ_ACCESS` | — | `1` makes single-document reads honour the caller's collection and field-level ACL. |
+| `SEO_STRICT_READ_ACCESS` | — | `1` makes single-document reads honour the caller's collection and field-level ACL (`validate`, `generate`, `breadcrumb`, `schema-generator`, `ai-rewrite`, `ai-optimize`, `ai-optimize-bulk`, `ai-content-brief`, `content-grade`). Site-wide analyses are not affected. |
 | `SEO_FETCH_MAX_DOCS` | `5000` | Cap on documents loaded by site-wide helpers. |
 | `SEO_AUDIT_MAX_DOCS` | `1500` | Cap on documents included in one site-wide audit. |
 | `SEO_AUDIT_BATCH_SIZE` | `10` | Documents analysed per audit batch (capped at 100). |
@@ -298,12 +298,17 @@ All paths are relative to `/api/seo-plugin` (change the prefix with `endpointBas
 means a logged-in **admin-panel** user — a session on another auth collection (front-office customers,
 members, subscribers) does **not** qualify, even though Payload populates `req.user` for it on every
 route. The panel collection is `config.admin.user`; widen it with `SEO_ADMIN_USER_COLLECTIONS` if
-several collections may reach the panel. "SEO admin" adds a role check on top — a user with
+several collections may reach the panel. The collection's `access.admin` is evaluated too, as Payload
+does for its own panel, so accounts it refuses are refused here. "SEO admin" adds a role check on top — a user with
 `role: 'admin'` or an `admin` entry in `roles` — including when the host models roles as a
 single-value select or as a relationship the plugin can read a name from. It falls back to any
-admin-panel user only when the users collection declares **no** `role`/`roles` field at all; a field
-that exists but holds an unreadable value (an unpopulated relationship id) denies rather than
-promotes, and the plugin logs why. Set `SEO_REQUIRE_ADMIN_ROLE=1` to remove the fallback entirely.
+admin-panel user only when the users collection declares **no** `role`/`roles` field at all; a declared
+field left empty, or holding an unreadable value (an unpopulated relationship id), denies rather than
+promotes (the plugin logs why for an unreadable one). Set `SEO_REQUIRE_ADMIN_ROLE=1` to remove the fallback entirely.
+
+**Do not list in `collections` a collection whose `read` access is restricted to some users.** The
+site-wide analyses (audit, sitemap audit, link graph, …) read every document of the listed collections,
+whoever asks.
 
 The plugin's **admin views** (`/admin/seo`, `/admin/redirects`, …) apply the same panel-session rule.
 Registering a custom view takes its route out of Payload's own `canAccessAdmin` redirect, so the

@@ -456,7 +456,7 @@ export function createAuditHandler(
 ): PayloadHandler {
   return async (req) => {
     try {
-      if (!isSeoPanelUser(req)) {
+      if (!(await isSeoPanelUser(req))) {
         return Response.json({ error: 'Unauthorized' }, { status: 401 })
       }
 
@@ -488,7 +488,7 @@ export function createAuditHandler(
       let refreshThrottled = false
       if (noCache && !auditBuildsInFlight.has(cacheKey)) {
         const last = lastAuditBuildAt.get(cacheKey) ?? 0
-        if (!isSeoAdminRequest(req)) {
+        if (!(await isSeoAdminRequest(req))) {
           refreshThrottled = true
         } else if (Date.now() - last < minRefreshIntervalMs()) {
           refreshThrottled = true

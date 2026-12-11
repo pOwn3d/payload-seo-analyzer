@@ -47,7 +47,7 @@ function resolveSiteUrl(seoConfig?: SeoConfig): string | undefined {
 export function createCoreWebVitalsHandler(seoConfig?: SeoConfig): PayloadHandler {
   return async (req) => {
     try {
-      if (!isSeoPanelUser(req)) {
+      if (!(await isSeoPanelUser(req))) {
         return Response.json({ error: 'Unauthorized' }, { status: 401 })
       }
 
@@ -87,7 +87,7 @@ export function createCoreWebVitalsHandler(seoConfig?: SeoConfig): PayloadHandle
       // Cache-busting forces the full site-wide recomputation this endpoint caches,
       // so it is reserved to SEO admins — the same gate as /audit?nocache=1. A panel
       // user without the role silently gets the cached result instead of a 403.
-      const noCache = reqUrl.searchParams.get('nocache') === '1' && isSeoAdminRequest(req)
+      const noCache = reqUrl.searchParams.get('nocache') === '1' && (await isSeoAdminRequest(req))
       const CACHE_KEY = `cwv:${strategy}:${target}`
       const cachedCwv = noCache ? null : seoCache.get<Record<string, unknown>>(CACHE_KEY)
       if (cachedCwv) {
