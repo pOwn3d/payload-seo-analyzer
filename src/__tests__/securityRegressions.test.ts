@@ -14,7 +14,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { isSeoAdmin, isSeoAdminRequest, isSeoPanelUser } from '../helpers/isAdmin.js'
 import { isPrivateIP, isPrivateUrl } from '../helpers/ssrfGuard.js'
 import { validateRedirectDestination, validateRedirectTarget } from '../helpers/redirectSafety.js'
-import { createAutoRedirectHook } from '../hooks/autoRedirect.js'
+import { createAutoRedirectHooks } from '../hooks/autoRedirect.js'
 import { createAuditHandler } from '../endpoints/audit.js'
 import { createAiContentBriefHandler, MAX_KEYWORD_LENGTH } from '../endpoints/aiContentBrief.js'
 import { createSitemapHandler } from '../endpoints/sitemap.js'
@@ -279,33 +279,42 @@ describe('SEO-06 — external redirect destinations are gated', () => {
     expect(res.external).toBe(true)
   })
 
-  it('auto-redirect turns a URL-shaped slug into nothing, never into an off-site 301', async () => {
-    const create = vi.fn()
-    const hook = createAutoRedirectHook('seo-redirects')
-    await hook({
-      data: { slug: 'https://evil.example' },
-      originalDoc: { slug: 'ancienne-page' },
+  /** One published slug change, through both hooks, against a stubbed Local API. */
+  async function renameSlug(from: string, to: string) {
+    const create = vi.fn(async () => ({ id: 1 }))
+    const none = vi.fn(async () => ({ docs: [], errors: [] }))
+    const { beforeChange, afterChange } = createAutoRedirectHooks('seo-redirects')
+    const context = {}
+    const shared = {
+      collection: { slug: 'pages' },
+      context,
       operation: 'update',
       req: {
-        payload: { find: vi.fn(async () => ({ docs: [] })), create, logger: multiAuthPayload.logger },
+        context,
+        payload: {
+          findByID: vi.fn(async () => ({ id: 1, slug: from })),
+          find: none,
+          update: none,
+          delete: none,
+          create,
+          logger: multiAuthPayload.logger,
+        },
       },
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    } as any)
+    }
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    await beforeChange({ ...shared, data: { slug: to }, originalDoc: { id: 1, slug: from } } as any)
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    await afterChange({ ...shared, doc: { id: 1, slug: to } } as any)
+    return create
+  }
+
+  it('auto-redirect turns a URL-shaped slug into nothing, never into an off-site 301', async () => {
+    const create = await renameSlug('ancienne-page', 'https://evil.example')
     expect(create).not.toHaveBeenCalled()
   })
 
   it('auto-redirect still records an ordinary slug change', async () => {
-    const create = vi.fn(async () => ({ id: 1 }))
-    const hook = createAutoRedirectHook('seo-redirects')
-    await hook({
-      data: { slug: 'nouvelle-page' },
-      originalDoc: { slug: 'ancienne-page' },
-      operation: 'update',
-      req: {
-        payload: { find: vi.fn(async () => ({ docs: [] })), create, logger: multiAuthPayload.logger },
-      },
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    } as any)
+    const create = await renameSlug('ancienne-page', 'nouvelle-page')
     expect(create).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({ from: '/ancienne-page', to: '/nouvelle-page' }),

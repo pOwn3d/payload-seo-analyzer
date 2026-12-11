@@ -21,11 +21,21 @@ export interface RealPayload {
   destroy: () => Promise<void>
 }
 
-export async function createRealPayload(config: Partial<Config>): Promise<RealPayload> {
+export async function createRealPayload(
+  config: Partial<Config>,
+  // The SQLite adapter runs without transactions unless asked for them.
+  { transactions = false }: { transactions?: boolean } = {},
+): Promise<RealPayload> {
   const dir = mkdtempSync(join(tmpdir(), 'seo-payload-'))
+  // Every database is new: Drizzle must not skip the push because an earlier instance had the same schema.
+  process.env.PAYLOAD_FORCE_DRIZZLE_PUSH = 'true'
   const sanitized = await buildConfig({
     secret: randomUUID(),
-    db: sqliteAdapter({ client: { url: `file:${join(dir, 'test.db')}` }, push: true }),
+    db: sqliteAdapter({
+      client: { url: `file:${join(dir, 'test.db')}` },
+      push: true,
+      ...(transactions && { transactionOptions: {} }),
+    }),
     telemetry: false,
     typescript: { autoGenerate: false },
     ...config,

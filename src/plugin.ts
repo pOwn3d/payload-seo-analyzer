@@ -87,7 +87,7 @@ import {
   createIndexNowHook,
 } from './endpoints/indexNow.js'
 import { createSeoLogsHandler } from './endpoints/seoLogs.js'
-import { createAutoRedirectHook } from './hooks/autoRedirect.js'
+import { createAutoRedirectHooks } from './hooks/autoRedirect.js'
 import { createTrackSeoScoreGlobalHook } from './hooks/trackSeoScore.js'
 import { startCacheWarmUp } from './warmCache.js'
 import { startRankTracker } from './rankTracker.js'
@@ -401,14 +401,23 @@ export const seoAnalyzerPlugin =
             ...collection,
             fields: assembleFields(existingFields, fieldsToAdd, { label, isAuth }),
           }
-          // Add auto-redirect hook (beforeChange — detects slug changes)
+          // Add auto-redirect hooks: remember the public slug, redirect once the change is published
           if (features.redirects) {
+            const redirect = createAutoRedirectHooks(
+              pluginConfig.redirectsCollection ?? 'seo-redirects',
+              pluginConfig.collectionRoutes,
+            )
             const existingBeforeHooks = updated.hooks?.beforeChange || []
+            const existingAfterHooks = updated.hooks?.afterChange || []
             updated.hooks = {
               ...updated.hooks,
               beforeChange: [
                 ...(Array.isArray(existingBeforeHooks) ? existingBeforeHooks : [existingBeforeHooks]),
-                createAutoRedirectHook(pluginConfig.redirectsCollection ?? 'seo-redirects'),
+                redirect.beforeChange,
+              ],
+              afterChange: [
+                ...(Array.isArray(existingAfterHooks) ? existingAfterHooks : [existingAfterHooks]),
+                redirect.afterChange,
               ],
             }
           }

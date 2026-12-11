@@ -414,6 +414,12 @@ Created by the plugin, only when the matching feature is on.
 | `seo-gsc-auth` | OAuth tokens, encrypted at rest and never readable through the API | Authenticated | SEO admin | `gscApi` |
 | `seo-rank-history` | Daily rank snapshots from GSC | Authenticated | `role: 'admin'` | `gscApi` |
 
+**Automatic redirects.** With the `redirects` feature, publishing a slug change adds a 301 from the old
+public path to the new one (built with `collectionRoutes`). Rules leaving the new path are removed and
+rules ending on the old one are re-pointed, so no loop or chain builds up. Drafts and autosaves add
+nothing, and neither does renaming a document that is offline: add that rule in the redirect manager if
+the old URL was indexed.
+
 If a collection with the `redirectsCollection` slug already exists in your config, the plugin uses yours
 instead of creating its own.
 

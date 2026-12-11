@@ -23,6 +23,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Automatic redirects follow publication.** A 301 is created only once a published slug change has
+  succeeded — not on a draft save, an autosave or a refused save. It uses `collectionRoutes`
+  (`/posts/old` → `/posts/new`), removes the rule that would loop back and re-points older rules so
+  there is no chain. Renaming a document that is not published creates none. On a database with
+  transactions, a redirect that cannot be written now fails the save instead of losing it silently.
+  Rules created by earlier versions are left as they are.
 - **Applying metadata no longer unpublishes a page.** Bulk apply, inline meta editing, cornerstone
   marking, "mark reviewed", CTR suggestions and AI alt text wrote on top of the latest version: on a
   published document with a pending draft, the page went offline and the draft replaced the live text.
