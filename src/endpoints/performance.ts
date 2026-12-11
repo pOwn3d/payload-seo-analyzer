@@ -289,7 +289,7 @@ export function createPerformanceHandler(): PayloadHandler {
               query: queryVal || undefined,
               clicks: parseFloat(row.clicks || row.clics || '0') || 0,
               impressions: parseFloat(row.impressions || '0') || 0,
-              ctr: parseFloat((row.ctr || '0').replace('%', '').replace(',', '.')) || 0,
+              ctr: parseFloat((row.ctr || '0').replaceAll('%', '').replace(',', '.')) || 0,
               position: parseFloat((row.position || '0').replace(',', '.')) || 0,
               date: dateVal || todayISO,
             })

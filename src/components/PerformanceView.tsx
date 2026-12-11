@@ -319,7 +319,7 @@ export function PerformanceView() {
 
               // Parse CTR (remove % sign)
               const ctrRaw = normalized.ctr || '0'
-              const ctr = parseFloat(ctrRaw.replace('%', '').replace(',', '.')) || 0
+              const ctr = parseFloat(ctrRaw.replaceAll('%', '').replace(',', '.')) || 0
 
               allEntries.push({
                 url: urlVal || '/',

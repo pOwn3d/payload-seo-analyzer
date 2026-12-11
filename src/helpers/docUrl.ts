@@ -20,9 +20,16 @@ export type CollectionRoutes = Record<string, string>
 
 export const DEFAULT_COLLECTION_ROUTES: CollectionRoutes = { posts: 'posts' }
 
+// A loop, not `/\/+$/`: that expression backtracks quadratically on long runs of slashes.
+function trimTrailingSlashes(value: string): string {
+  let end = value.length
+  while (end > 0 && value[end - 1] === '/') end--
+  return value.slice(0, end)
+}
+
 /** Strip surrounding slashes so `/posts/` and `posts` behave the same. */
 function normalizeSegment(value: string): string {
-  return value.replace(/^\/+|\/+$/g, '')
+  return trimTrailingSlashes(value.replace(/^\/+/, ''))
 }
 
 /**
@@ -69,6 +76,6 @@ export function buildDocUrl(
   collectionSlug?: string,
   routes?: CollectionRoutes,
 ): string {
-  const base = (siteUrl || '').replace(/\/+$/, '')
+  const base = trimTrailingSlashes(siteUrl || '')
   return `${base}${buildDocPath(slug, collectionSlug, routes)}`
 }
