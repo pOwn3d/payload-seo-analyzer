@@ -17,6 +17,7 @@ import type { SeoConfig } from '../types.js'
 import { fetchAllDocs } from '../helpers/fetchAllDocs.js'
 import { resolveSiteUrl } from '../helpers/siteUrl.js'
 import { unavailable } from '../helpers/publicReads.js'
+import { seoCache } from '../cache.js'
 
 /** Recommended max size for llms.txt (~8 KB per llmstxt.org guidance). */
 const MAX_BYTES = 8 * 1024
@@ -95,6 +96,8 @@ export function createLlmsTxtHandler(
   targetCollections: string[],
   seoConfig?: SeoConfig,
 ): PayloadHandler {
+  // Anonymous endpoint: one corpus read serves every caller until content changes.
+  const cacheKey = `llms-txt:${targetCollections.join(',')}`
   return async (req) => {
     // Opt-in only — disabled by default. Returns 404 so it's indistinguishable
     // from "feature not installed" when off.
@@ -103,44 +106,47 @@ export function createLlmsTxtHandler(
     }
 
     try {
-      const siteUrl = resolveSiteUrl(seoConfig)
-      const siteName = resolveSiteName(seoConfig, siteUrl)
-      const siteDescription = (seoConfig as { siteDescription?: string } | undefined)?.siteDescription
+      const body = await seoCache.getOrBuild(cacheKey, async () => {
+        const siteUrl = resolveSiteUrl(seoConfig)
+        const siteName = resolveSiteName(seoConfig, siteUrl)
+        const siteDescription = (seoConfig as { siteDescription?: string } | undefined)?.siteDescription
 
-      const fetched = await fetchAllDocs(req.payload, {
-        collections: targetCollections,
-        depth: 0,
-        maxDocs: 1000,
-        strict: true,
+        const fetched = await fetchAllDocs(req.payload, {
+          collections: targetCollections,
+          depth: 0,
+          maxDocs: Number(process.env.SEO_FETCH_MAX_DOCS) || 1000,
+          select: { title: true, slug: true, meta: true, noindex: true, _status: true },
+          strict: true,
+        })
+
+        // Group indexable docs by collection → one section per collection.
+        const bySection = new Map<string, LlmsTxtPage[]>()
+        for (const { doc, sourceSlug } of fetched) {
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          const d = doc as any
+          // Skip drafts / explicitly non-indexed docs.
+          if (d._status && d._status !== 'published') continue
+          if (d.noindex === true || d?.meta?.noindex === true) continue
+          const slug: string = (d.slug as string) || ''
+          if (!slug) continue
+          const path = buildDocPath(slug, sourceSlug, seoConfig?.collectionRoutes)
+          const title: string = (d.title as string) || (d?.meta?.title as string) || slug
+          const description: string | undefined =
+            (typeof d?.meta?.description === 'string' && d.meta.description) || undefined
+          const heading = sourceSlug.charAt(0).toUpperCase() + sourceSlug.slice(1)
+          if (!bySection.has(heading)) bySection.set(heading, [])
+          bySection.get(heading)!.push({ title, url: `${siteUrl}${path}`, description })
+        }
+
+        const sections: LlmsTxtSection[] = Array.from(bySection.entries()).map(([heading, pages]) => ({
+          heading,
+          pages,
+        }))
+
+        return buildLlmsTxt({ siteName, siteDescription, sections })
       })
-
-      // Group indexable docs by collection → one section per collection.
-      const bySection = new Map<string, LlmsTxtPage[]>()
-      for (const { doc, sourceSlug } of fetched) {
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const d = doc as any
-        // Skip drafts / explicitly non-indexed docs.
-        if (d._status && d._status !== 'published') continue
-        if (d.noindex === true || d?.meta?.noindex === true) continue
-        const slug: string = (d.slug as string) || ''
-        if (!slug) continue
-        const path = buildDocPath(slug, sourceSlug, seoConfig?.collectionRoutes)
-        const title: string = (d.title as string) || (d?.meta?.title as string) || slug
-        const description: string | undefined =
-          (typeof d?.meta?.description === 'string' && d.meta.description) || undefined
-        const heading = sourceSlug.charAt(0).toUpperCase() + sourceSlug.slice(1)
-        if (!bySection.has(heading)) bySection.set(heading, [])
-        bySection.get(heading)!.push({ title, url: `${siteUrl}${path}`, description })
-      }
-
-      const sections: LlmsTxtSection[] = Array.from(bySection.entries()).map(([heading, pages]) => ({
-        heading,
-        pages,
-      }))
-
-      const body = buildLlmsTxt({ siteName, siteDescription, sections })
       return new Response(body, {
-        headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+        headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'public, max-age=3600' },
       })
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Internal server error'

@@ -90,6 +90,7 @@ import {
 import { createSeoLogsHandler } from './endpoints/seoLogs.js'
 import { createAutoRedirectHooks } from './hooks/autoRedirect.js'
 import { createTrackSeoScoreGlobalHook } from './hooks/trackSeoScore.js'
+import { createCacheInvalidationHooks, createGlobalCacheInvalidationHooks } from './hooks/invalidateCaches.js'
 import { startCacheWarmUp } from './warmCache.js'
 import { startRankTracker } from './rankTracker.js'
 import { startAlertsScheduler } from './alertsScheduler.js'
@@ -428,6 +429,16 @@ export const seoAnalyzerPlugin =
               ],
             }
           }
+          // Empty the cached results when the published content changes
+          {
+            const invalidate = createCacheInvalidationHooks()
+            updated.hooks = {
+              ...updated.hooks,
+              beforeChange: [...(updated.hooks?.beforeChange || []), invalidate.beforeChange],
+              afterChange: [...(updated.hooks?.afterChange || []), invalidate.afterChange],
+              afterDelete: [...(updated.hooks?.afterDelete || []), invalidate.afterDelete],
+            }
+          }
           // Add score tracking hook
           if (trackHistory) {
             const existingHooks = updated.hooks?.afterChange || []
@@ -474,6 +485,14 @@ export const seoAnalyzerPlugin =
         const updated = {
           ...global,
           fields: assembleFields(existingFields as Field[], fieldsToAdd, { label }),
+        }
+
+        // Empty the cached results when the published content changes
+        const invalidate = createGlobalCacheInvalidationHooks()
+        updated.hooks = {
+          ...updated.hooks,
+          beforeChange: [...(updated.hooks?.beforeChange || []), invalidate.beforeChange],
+          afterChange: [...(updated.hooks?.afterChange || []), invalidate.afterChange],
         }
 
         // Add score tracking hook for globals (no auto-redirect — globals have no slug)

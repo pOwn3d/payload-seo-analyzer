@@ -6,7 +6,8 @@ import { seoCache } from '../cache.js'
 
 /**
  * Expensive caches that depend on document content. Invalidated synchronously
- * on every save (by prefix, so locale-scoped variants like `audit:fr` are cleared).
+ * when published content or the settings change (by prefix, so locale-scoped
+ * variants like `audit:fr` are cleared).
  */
 const CACHE_BASES = [
   'audit',
@@ -26,6 +27,8 @@ const CACHE_BASES = [
   'sitemap-news',
   'sitemap-images',
   'sitemap-video',
+  // Public too — see endpoints/llmsTxt.ts.
+  'llms-txt',
 ] as const
 
 export function invalidateContentCaches(): void {

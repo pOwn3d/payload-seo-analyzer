@@ -133,45 +133,44 @@ export function createNewsSitemapHandler(targetCollections: string[], seoConfig?
   const cacheKey = `${SITEMAP_NEWS_CACHE_BASE}:${targetCollections.join(',')}`
   return async (req) => {
     try {
-      // Serve the rendered XML while it is still warm — see the file header.
-      const cachedXml = seoCache.get<string>(cacheKey)
-      if (typeof cachedXml === 'string') return xmlResponse(cachedXml)
-
-      const siteUrl = resolveSiteUrl(seoConfig)
-      const language = seoConfig?.locale === 'en' ? 'en' : 'fr'
-      // Publication name: configured siteName, else the host.
-      let publication = seoConfig?.siteName || ''
-      if (!publication && siteUrl) {
-        try {
-          publication = new URL(siteUrl).hostname
-        } catch {
-          /* ignore */
+      // Served from the cache while warm, built once — see the file header.
+      const rendered = await seoCache.getOrBuild(cacheKey, async () => {
+        const siteUrl = resolveSiteUrl(seoConfig)
+        const language = seoConfig?.locale === 'en' ? 'en' : 'fr'
+        // Publication name: configured siteName, else the host.
+        let publication = seoConfig?.siteName || ''
+        if (!publication && siteUrl) {
+          try {
+            publication = new URL(siteUrl).hostname
+          } catch {
+            /* ignore */
+          }
         }
-      }
 
-      const cutoff = Date.now() - 48 * 3_600_000
-      const entries: string[] = []
+        const cutoff = Date.now() - 48 * 3_600_000
+        const entries: string[] = []
 
-      await eachPublishedDoc(req.payload, targetCollections, 0, (doc, collection) => {
-        const dateStr =
-          (typeof doc.publishedAt === 'string' && doc.publishedAt) ||
-          (typeof doc.date === 'string' && doc.date) ||
-          (typeof doc.createdAt === 'string' && doc.createdAt) ||
-          ''
-        if (!dateStr) return
-        const t = new Date(dateStr).getTime()
-        if (isNaN(t) || t < cutoff) return
-        const title = (doc.title as string) || (doc.meta as Record<string, unknown>)?.title as string || ''
-        if (!title) return
-        const loc = `${siteUrl}${docPath((doc.slug as string) || '', collection, seoConfig)}`
-        entries.push(
-          `  <url>\n    <loc>${escapeXml(loc)}</loc>\n    <news:news>\n      <news:publication>\n        <news:name>${escapeXml(publication)}</news:name>\n        <news:language>${language}</news:language>\n      </news:publication>\n      <news:publication_date>${new Date(dateStr).toISOString()}</news:publication_date>\n      <news:title>${escapeXml(title)}</news:title>\n    </news:news>\n  </url>`,
-        )
+        await eachPublishedDoc(req.payload, targetCollections, 0, (doc, collection) => {
+          const dateStr =
+            (typeof doc.publishedAt === 'string' && doc.publishedAt) ||
+            (typeof doc.date === 'string' && doc.date) ||
+            (typeof doc.createdAt === 'string' && doc.createdAt) ||
+            ''
+          if (!dateStr) return
+          const t = new Date(dateStr).getTime()
+          if (isNaN(t) || t < cutoff) return
+          const title = (doc.title as string) || (doc.meta as Record<string, unknown>)?.title as string || ''
+          if (!title) return
+          const loc = `${siteUrl}${docPath((doc.slug as string) || '', collection, seoConfig)}`
+          entries.push(
+            `  <url>\n    <loc>${escapeXml(loc)}</loc>\n    <news:news>\n      <news:publication>\n        <news:name>${escapeXml(publication)}</news:name>\n        <news:language>${language}</news:language>\n      </news:publication>\n      <news:publication_date>${new Date(dateStr).toISOString()}</news:publication_date>\n      <news:title>${escapeXml(title)}</news:title>\n    </news:news>\n  </url>`,
+          )
+        })
+
+        const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:news="http://www.google.com/schemas/sitemap-news/0.9">\n${entries.join('\n')}\n</urlset>`
+        return xml
       })
-
-      const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:news="http://www.google.com/schemas/sitemap-news/0.9">\n${entries.join('\n')}\n</urlset>`
-      seoCache.set(cacheKey, xml)
-      return xmlResponse(xml)
+      return xmlResponse(rendered)
     } catch (error) {
       req.payload.logger.error(`[seo] sitemap-news error: ${error instanceof Error ? error.message : 'unknown'}`)
       return unavailable('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"></urlset>', 'application/xml')
@@ -186,28 +185,27 @@ export function createImageSitemapHandler(targetCollections: string[], seoConfig
   const cacheKey = `${SITEMAP_IMAGES_CACHE_BASE}:${targetCollections.join(',')}`
   return async (req) => {
     try {
-      // Serve the rendered XML while it is still warm — see the file header.
-      const cachedXml = seoCache.get<string>(cacheKey)
-      if (typeof cachedXml === 'string') return xmlResponse(cachedXml)
+      // Served from the cache while warm, built once — see the file header.
+      const rendered = await seoCache.getOrBuild(cacheKey, async () => {
+        const siteUrl = resolveSiteUrl(seoConfig)
+        const entries: string[] = []
 
-      const siteUrl = resolveSiteUrl(seoConfig)
-      const entries: string[] = []
+        await eachPublishedDoc(req.payload, targetCollections, 1, (doc, collection) => {
+          const urls = new Set<string>()
+          collectMediaUrls(doc, 'image/', siteUrl, urls)
+          if (urls.size === 0) return
+          const loc = `${siteUrl}${docPath((doc.slug as string) || '', collection, seoConfig)}`
+          const imgs = Array.from(urls)
+            .slice(0, 1000) // sitemap image cap per URL
+            .map((u) => `    <image:image><image:loc>${escapeXml(u)}</image:loc></image:image>`)
+            .join('\n')
+          entries.push(`  <url>\n    <loc>${escapeXml(loc)}</loc>\n${imgs}\n  </url>`)
+        })
 
-      await eachPublishedDoc(req.payload, targetCollections, 1, (doc, collection) => {
-        const urls = new Set<string>()
-        collectMediaUrls(doc, 'image/', siteUrl, urls)
-        if (urls.size === 0) return
-        const loc = `${siteUrl}${docPath((doc.slug as string) || '', collection, seoConfig)}`
-        const imgs = Array.from(urls)
-          .slice(0, 1000) // sitemap image cap per URL
-          .map((u) => `    <image:image><image:loc>${escapeXml(u)}</image:loc></image:image>`)
-          .join('\n')
-        entries.push(`  <url>\n    <loc>${escapeXml(loc)}</loc>\n${imgs}\n  </url>`)
+        const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">\n${entries.join('\n')}\n</urlset>`
+        return xml
       })
-
-      const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">\n${entries.join('\n')}\n</urlset>`
-      seoCache.set(cacheKey, xml)
-      return xmlResponse(xml)
+      return xmlResponse(rendered)
     } catch (error) {
       req.payload.logger.error(`[seo] sitemap-images error: ${error instanceof Error ? error.message : 'unknown'}`)
       return unavailable('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"></urlset>', 'application/xml')
@@ -222,45 +220,44 @@ export function createVideoSitemapHandler(targetCollections: string[], seoConfig
   const cacheKey = `${SITEMAP_VIDEO_CACHE_BASE}:${targetCollections.join(',')}`
   return async (req) => {
     try {
-      // Serve the rendered XML while it is still warm — see the file header.
-      const cachedXml = seoCache.get<string>(cacheKey)
-      if (typeof cachedXml === 'string') return xmlResponse(cachedXml)
+      // Served from the cache while warm, built once — see the file header.
+      const rendered = await seoCache.getOrBuild(cacheKey, async () => {
+        const siteUrl = resolveSiteUrl(seoConfig)
+        const entries: string[] = []
 
-      const siteUrl = resolveSiteUrl(seoConfig)
-      const entries: string[] = []
+        await eachPublishedDoc(req.payload, targetCollections, 1, (doc, collection) => {
+          const meta = (doc.meta || {}) as Record<string, unknown>
+          const videoUrls = new Set<string>()
+          collectMediaUrls(doc, 'video/', siteUrl, videoUrls)
+          // Also accept explicit string video fields.
+          for (const k of ['videoUrl', 'contentUrl', 'playerUrl']) {
+            if (typeof doc[k] === 'string' && doc[k]) videoUrls.add(doc[k] as string)
+          }
+          if (videoUrls.size === 0) return
 
-      await eachPublishedDoc(req.payload, targetCollections, 1, (doc, collection) => {
-        const meta = (doc.meta || {}) as Record<string, unknown>
-        const videoUrls = new Set<string>()
-        collectMediaUrls(doc, 'video/', siteUrl, videoUrls)
-        // Also accept explicit string video fields.
-        for (const k of ['videoUrl', 'contentUrl', 'playerUrl']) {
-          if (typeof doc[k] === 'string' && doc[k]) videoUrls.add(doc[k] as string)
-        }
-        if (videoUrls.size === 0) return
+          const title = (doc.title as string) || (meta.title as string) || ''
+          const description = (meta.description as string) || title
+          // Thumbnail: first image we can find.
+          const thumbs = new Set<string>()
+          collectMediaUrls(meta.image, 'image/', siteUrl, thumbs)
+          if (thumbs.size === 0) collectMediaUrls(doc, 'image/', siteUrl, thumbs)
+          const thumbnail = Array.from(thumbs)[0] || ''
+          const loc = `${siteUrl}${docPath((doc.slug as string) || '', collection, seoConfig)}`
 
-        const title = (doc.title as string) || (meta.title as string) || ''
-        const description = (meta.description as string) || title
-        // Thumbnail: first image we can find.
-        const thumbs = new Set<string>()
-        collectMediaUrls(meta.image, 'image/', siteUrl, thumbs)
-        if (thumbs.size === 0) collectMediaUrls(doc, 'image/', siteUrl, thumbs)
-        const thumbnail = Array.from(thumbs)[0] || ''
-        const loc = `${siteUrl}${docPath((doc.slug as string) || '', collection, seoConfig)}`
+          const videos = Array.from(videoUrls)
+            .slice(0, 100)
+            .map(
+              (u) =>
+                `    <video:video>\n${thumbnail ? `      <video:thumbnail_loc>${escapeXml(thumbnail)}</video:thumbnail_loc>\n` : ''}      <video:title>${escapeXml(title || 'Video')}</video:title>\n      <video:description>${escapeXml(description || title || 'Video')}</video:description>\n      <video:content_loc>${escapeXml(u)}</video:content_loc>\n    </video:video>`,
+            )
+            .join('\n')
+          entries.push(`  <url>\n    <loc>${escapeXml(loc)}</loc>\n${videos}\n  </url>`)
+        })
 
-        const videos = Array.from(videoUrls)
-          .slice(0, 100)
-          .map(
-            (u) =>
-              `    <video:video>\n${thumbnail ? `      <video:thumbnail_loc>${escapeXml(thumbnail)}</video:thumbnail_loc>\n` : ''}      <video:title>${escapeXml(title || 'Video')}</video:title>\n      <video:description>${escapeXml(description || title || 'Video')}</video:description>\n      <video:content_loc>${escapeXml(u)}</video:content_loc>\n    </video:video>`,
-          )
-          .join('\n')
-        entries.push(`  <url>\n    <loc>${escapeXml(loc)}</loc>\n${videos}\n  </url>`)
+        const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:video="http://www.google.com/schemas/sitemap-video/1.1">\n${entries.join('\n')}\n</urlset>`
+        return xml
       })
-
-      const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:video="http://www.google.com/schemas/sitemap-video/1.1">\n${entries.join('\n')}\n</urlset>`
-      seoCache.set(cacheKey, xml)
-      return xmlResponse(xml)
+      return xmlResponse(rendered)
     } catch (error) {
       req.payload.logger.error(`[seo] sitemap-video error: ${error instanceof Error ? error.message : 'unknown'}`)
       return unavailable('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"></urlset>', 'application/xml')

@@ -35,6 +35,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Cached results follow the published content.** A deleted page leaves the sitemap at once, also
+  with the score history off; draft saves and autosaves no longer empty the caches.
+- **The score history keeps the latest published state** of each hour instead of the first save, and
+  ignores drafts.
+- `llms.txt` is cached, reads only the fields it prints and honours `SEO_FETCH_MAX_DOCS`.
+- Simultaneous requests for a sitemap, `llms.txt`, the link graph, the keyword research or the sitemap
+  audit read the content once; a failed read is no longer cached as an empty report.
 - Sitemaps, `robots.txt`, `llms.txt` and the breadcrumb build their URLs from `siteUrl` when no server
   URL is set in the environment.
 - `sitemap.xml` and `robots.txt` no longer fail when `features.settings` is `false`.

@@ -184,7 +184,7 @@ Every field of `SeoPluginConfig`. All are optional.
 | `endpointBasePath` | `string` | `'/seo-plugin'` | Path prefix for the REST endpoints, under `/api`. **Keep the default if you use the admin views or the editor sidebar:** apart from the meta fields' generate buttons, they still call `/api/seo-plugin`. |
 | `addDashboardView` | `boolean` | `true` | Set `false` to register no admin view at all. |
 | `addSitemapAuditView` | `boolean` | `true` | Set `false` to drop only `/admin/sitemap-audit`. |
-| `trackScoreHistory` | `boolean` | `true` | Adds `seo-score-history` plus the `afterChange` hook that feeds it. |
+| `trackScoreHistory` | `boolean` | `true` | Adds `seo-score-history` plus the `afterChange` hook that feeds it: one row per published document and per hour, holding the latest state. |
 | `redirectsCollection` | `string` | `'seo-redirects'` | Slug of the redirects collection; an existing collection with that slug is reused. |
 | `allowExternalRedirects` | `boolean` | `false` | Allow redirect destinations on another origin (absolute `http(s)` URLs). Off by default: an off-site 301 served from your own path carries your domain's authority. Redirects created before you upgraded stay editable — the gate only refuses a destination that *changes*. |
 | `uploadsCollection` | `string` | `'media'` | Upload collection used by `meta.image` and the AI alt-text endpoints. |
@@ -219,7 +219,7 @@ seoAnalyzerPlugin({
 ### Retention
 
 The four time-series collections are append-only: `seo-rank-history` gains a row per tracked query
-per day, `seo-score-history` one per document per save, `seo-performance` one per imported Search
+per day, `seo-score-history` up to one per published document per hour, `seo-performance` one per imported Search
 Console row, and `seo-logs` one per distinct 404 URL. Nothing trims them, so on a long-lived site
 they grow without bound. That is a database-size problem, not a privacy one — the only
 visitor-derived values are `referrer` and `userAgent` on `seo-logs`, and no IP address is stored
@@ -298,7 +298,7 @@ analyzer sidebar, the `validate` endpoint and the meta fields are always active.
 | `SEO_ADMIN_USER_COLLECTIONS` | `config.admin.user` | Comma-separated collection slugs accepted as admin-panel users. Only needed if several collections may reach the panel. |
 | `SEO_AUDIT_MIN_REFRESH_MS` | `300000` | Minimum delay between two manual (`?nocache=1`) rebuilds of the site-wide audit. |
 | `SEO_STRICT_READ_ACCESS` | — | `1` makes single-document reads honour the caller's collection and field-level ACL (`validate`, `generate`, `breadcrumb`, `schema-generator`, `ai-rewrite`, `ai-optimize`, `ai-optimize-bulk`, `ai-content-brief`, `content-grade`). Site-wide analyses are not affected. |
-| `SEO_FETCH_MAX_DOCS` | `5000` | Cap on documents loaded by site-wide helpers. |
+| `SEO_FETCH_MAX_DOCS` | `5000` | Cap on documents loaded by site-wide helpers. `llms.txt` stops at 1000 unless you set it. |
 | `SEO_AUDIT_MAX_DOCS` | `1500` | Cap on documents included in one site-wide audit. |
 | `SEO_AUDIT_BATCH_SIZE` | `10` | Documents analysed per audit batch (capped at 100). |
 | `SEO_AUDIT_BATCH_DELAY_MS` | `100` | Pause between audit batches (capped at 5000). |
@@ -642,7 +642,7 @@ Characteristics, not benchmarks — the numbers depend on your content volume an
 | Site-wide audit | Built in the background, single-flight per locale, batched and throttled through the `SEO_AUDIT_*` variables. |
 | Very small hosts | Pre-compute the audit in CI with `buildAuditToFile()` and point `auditCacheFile` at the result. |
 | Document loading | Paginated, with a hard cap (`SEO_FETCH_MAX_DOCS`) and an optional field projection. |
-| Caching | LRU-bounded with locale-aware invalidation; Core Web Vitals are cached to protect the PageSpeed quota. |
+| Caching | LRU-bounded, built once for simultaneous requests, emptied when published content changes (publish, unpublish, delete — not drafts or autosaves) or the settings are saved; Core Web Vitals are cached to protect the PageSpeed quota. |
 | Heavy endpoints | Rate limited by user id, with periodic event-loop yielding during long loops. |
 | External APIs | LLM and HTTP calls carry timeouts and retry with backoff. |
 

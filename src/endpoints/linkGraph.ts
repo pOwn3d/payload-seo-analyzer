@@ -303,166 +303,173 @@ export function createLinkGraphHandler(targetCollections: string[], globals: str
       // Locale-scoped: content differs per locale, so cache must not collide across locales.
       const reqLocale = safeCacheLocale(req)
       const CACHE_KEY = reqLocale ? `link-graph:${reqLocale}` : 'link-graph'
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const cached = noCache ? null : seoCache.get<any>(CACHE_KEY)
-      if (cached) {
-        return Response.json({ ...cached, cached: true }, { headers: { 'Cache-Control': 'no-store' } })
-      }
+      // One computation for simultaneous callers, then served from the cache.
+      let built = false
+      const result = await seoCache.getOrBuild(
+        CACHE_KEY,
+        async () => {
+          built = true
 
-      // 1. Fetch all documents from target collections and globals
-      const slugMap = new Map<
-        string,
-        { id: number | string; title: string; slug: string; collection: string }
-      >()
+          // 1. Fetch all documents from target collections and globals
+          const slugMap = new Map<
+            string,
+            { id: number | string; title: string; slug: string; collection: string }
+          >()
 
-      // Map of slug -> outgoing internal links
-      const outgoingMap = new Map<string, Array<{ slug: string; text: string }>>()
+          // Map of slug -> outgoing internal links
+          const outgoingMap = new Map<string, Array<{ slug: string; text: string }>>()
 
-      const allFetched = await fetchAllDocs(req.payload, {
-        collections: targetCollections,
-        globals,
-        depth: 1,
-      })
+          const allFetched = await fetchAllDocs(req.payload, {
+            collections: targetCollections,
+            globals,
+            depth: 1,
+            // A failed read must not be cached as an empty site.
+            strict: true,
+          })
 
-      let processed = 0
-      for (const { doc, sourceType, sourceSlug } of allFetched) {
-        // Yield to the event loop periodically so Lexical extraction over many
-        // docs doesn't block other requests for the whole build.
-        if (processed > 0 && processed % 50 === 0) {
-          await new Promise<void>((resolve) => setImmediate(resolve))
-        }
-        processed++
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const d = doc as any
+          let processed = 0
+          for (const { doc, sourceType, sourceSlug } of allFetched) {
+            // Yield to the event loop periodically so Lexical extraction over many
+            // docs doesn't block other requests for the whole build.
+            if (processed > 0 && processed % 50 === 0) {
+              await new Promise<void>((resolve) => setImmediate(resolve))
+            }
+            processed++
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            const d = doc as any
 
-        const isGlobal = sourceType === 'global'
-        const nodeId = isGlobal ? `global:${sourceSlug}` : ((d.slug as string) || '')
-        const title = (d.title as string) || (isGlobal ? sourceSlug : '')
-        const collectionLabel = isGlobal ? `global:${sourceSlug}` : sourceSlug
+            const isGlobal = sourceType === 'global'
+            const nodeId = isGlobal ? `global:${sourceSlug}` : ((d.slug as string) || '')
+            const title = (d.title as string) || (isGlobal ? sourceSlug : '')
+            const collectionLabel = isGlobal ? `global:${sourceSlug}` : sourceSlug
 
-        slugMap.set(nodeId, {
-          id: isGlobal ? sourceSlug : d.id,
-          title,
-          slug: nodeId,
-          collection: collectionLabel,
-        })
-
-        // Extract internal links and deduplicate by target slug
-        const internalLinks = extractAllInternalLinks(d)
-        const seen = new Set<string>()
-        const dedupedLinks: Array<{ slug: string; text: string }> = []
-        for (const link of internalLinks) {
-          if (!seen.has(link.slug)) {
-            seen.add(link.slug)
-            dedupedLinks.push({ slug: link.slug, text: link.text })
-          }
-        }
-        outgoingMap.set(nodeId, dedupedLinks)
-      }
-
-      // 1b. Resolve collection-prefixed links (e.g. `posts/<slug>`) to their canonical
-      // bare doc slug so posts linked via their public route (`/posts/<slug>`) count as
-      // valid edges and their targets are not mis-flagged as orphans. Route prefixes =
-      // target collection slugs + global route segments.
-      const knownSlugs = new Set(slugMap.keys())
-      const routePrefixes = new Set(
-        [...targetCollections, ...globals].map((s) => s.toLowerCase().replace(/^\/+|\/+$/g, '')),
-      )
-      for (const links of outgoingMap.values()) {
-        for (const link of links) {
-          link.slug = resolveToDocSlug(link.slug, knownSlugs, routePrefixes)
-        }
-      }
-
-      // 2. Build incoming links map
-      const incomingMap = new Map<string, string[]>()
-      for (const [sourceSlug, links] of outgoingMap.entries()) {
-        for (const link of links) {
-          if (!incomingMap.has(link.slug)) {
-            incomingMap.set(link.slug, [])
-          }
-          incomingMap.get(link.slug)!.push(sourceSlug)
-        }
-      }
-
-      // 3. Build nodes and edges
-      const homeSlugs = new Set(['home', '', 'accueil'])
-      const allSlugs = new Set(slugMap.keys())
-      const nodes: GraphNode[] = []
-      const edges: GraphEdge[] = []
-
-      for (const [slug, docInfo] of slugMap.entries()) {
-        const outgoing = outgoingMap.get(slug) || []
-        // Only count outgoing links to existing pages
-        const validOutgoing = outgoing.filter((l) => allSlugs.has(l.slug))
-
-        const incoming = incomingMap.get(slug) || []
-        // Only count incoming from existing pages
-        const validIncoming = incoming.filter((s) => allSlugs.has(s))
-
-        const inDegree = validIncoming.length
-        const outDegree = validOutgoing.length
-
-        nodes.push({
-          id: slug || 'home',
-          docId: docInfo.id,
-          title: docInfo.title,
-          collection: docInfo.collection,
-          slug,
-          inDegree,
-          outDegree,
-          isOrphan: !homeSlugs.has(slug) && inDegree === 0,
-          isHub: outDegree > HUB_THRESHOLD,
-        })
-
-        // Build edges (only to existing pages, avoid self-links)
-        for (const link of validOutgoing) {
-          if (link.slug !== slug) {
-            edges.push({
-              source: slug || 'home',
-              target: link.slug || 'home',
-              anchorText: link.text || undefined,
+            slugMap.set(nodeId, {
+              id: isGlobal ? sourceSlug : d.id,
+              title,
+              slug: nodeId,
+              collection: collectionLabel,
             })
+
+            // Extract internal links and deduplicate by target slug
+            const internalLinks = extractAllInternalLinks(d)
+            const seen = new Set<string>()
+            const dedupedLinks: Array<{ slug: string; text: string }> = []
+            for (const link of internalLinks) {
+              if (!seen.has(link.slug)) {
+                seen.add(link.slug)
+                dedupedLinks.push({ slug: link.slug, text: link.text })
+              }
+            }
+            outgoingMap.set(nodeId, dedupedLinks)
           }
-        }
-      }
 
-      // 4. Compute stats
-      const orphanCount = nodes.filter((n) => n.isOrphan).length
-      const hubCount = nodes.filter((n) => n.isHub).length
-      const totalDegree = nodes.reduce((sum, n) => sum + n.inDegree + n.outDegree, 0)
-      const avgDegree =
-        nodes.length > 0 ? Math.round((totalDegree / nodes.length) * 10) / 10 : 0
+          // 1b. Resolve collection-prefixed links (e.g. `posts/<slug>`) to their canonical
+          // bare doc slug so posts linked via their public route (`/posts/<slug>`) count as
+          // valid edges and their targets are not mis-flagged as orphans. Route prefixes =
+          // target collection slugs + global route segments.
+          const knownSlugs = new Set(slugMap.keys())
+          const routePrefixes = new Set(
+            [...targetCollections, ...globals].map((s) => s.toLowerCase().replace(/^\/+|\/+$/g, '')),
+          )
+          for (const links of outgoingMap.values()) {
+            for (const link of links) {
+              link.slug = resolveToDocSlug(link.slug, knownSlugs, routePrefixes)
+            }
+          }
 
-      const stats: GraphStats = {
-        totalNodes: nodes.length,
-        totalEdges: edges.length,
-        orphanCount,
-        hubCount,
-        avgDegree,
-      }
+          // 2. Build incoming links map
+          const incomingMap = new Map<string, string[]>()
+          for (const [sourceSlug, links] of outgoingMap.entries()) {
+            for (const link of links) {
+              if (!incomingMap.has(link.slug)) {
+                incomingMap.set(link.slug, [])
+              }
+              incomingMap.get(link.slug)!.push(sourceSlug)
+            }
+          }
 
-      // 5. Crawl budget / internal linking analysis (additive, retro-compatible).
-      // GraphNode is structurally a NodeMetric, so nodes/edges feed in directly.
-      const homeIds = nodes.filter((n) => homeSlugs.has(n.slug)).map((n) => n.id)
-      const crawl = computeUnderLinked(nodes, edges, { topN: 20, homeIds })
+          // 3. Build nodes and edges
+          const homeSlugs = new Set(['home', '', 'accueil'])
+          const allSlugs = new Set(slugMap.keys())
+          const nodes: GraphNode[] = []
+          const edges: GraphEdge[] = []
 
-      // Annotate each node with its crawl depth from home (optional field) so the
-      // graph view can colour/group by crawl distance without a second pass.
-      for (const node of nodes) {
-        const d = crawl.depthById.get(node.id)
-        node.depth = typeof d === 'number' ? d : null
-      }
+          for (const [slug, docInfo] of slugMap.entries()) {
+            const outgoing = outgoingMap.get(slug) || []
+            // Only count outgoing links to existing pages
+            const validOutgoing = outgoing.filter((l) => allSlugs.has(l.slug))
 
-      const responseData = {
-        nodes,
-        edges,
-        stats,
-        crawlBudget: crawl.summary,
-        underLinked: crawl.items,
-      }
-      seoCache.set(CACHE_KEY, responseData)
-      return Response.json({ ...responseData, cached: false }, { headers: { 'Cache-Control': 'no-store' } })
+            const incoming = incomingMap.get(slug) || []
+            // Only count incoming from existing pages
+            const validIncoming = incoming.filter((s) => allSlugs.has(s))
+
+            const inDegree = validIncoming.length
+            const outDegree = validOutgoing.length
+
+            nodes.push({
+              id: slug || 'home',
+              docId: docInfo.id,
+              title: docInfo.title,
+              collection: docInfo.collection,
+              slug,
+              inDegree,
+              outDegree,
+              isOrphan: !homeSlugs.has(slug) && inDegree === 0,
+              isHub: outDegree > HUB_THRESHOLD,
+            })
+
+            // Build edges (only to existing pages, avoid self-links)
+            for (const link of validOutgoing) {
+              if (link.slug !== slug) {
+                edges.push({
+                  source: slug || 'home',
+                  target: link.slug || 'home',
+                  anchorText: link.text || undefined,
+                })
+              }
+            }
+          }
+
+          // 4. Compute stats
+          const orphanCount = nodes.filter((n) => n.isOrphan).length
+          const hubCount = nodes.filter((n) => n.isHub).length
+          const totalDegree = nodes.reduce((sum, n) => sum + n.inDegree + n.outDegree, 0)
+          const avgDegree =
+            nodes.length > 0 ? Math.round((totalDegree / nodes.length) * 10) / 10 : 0
+
+          const stats: GraphStats = {
+            totalNodes: nodes.length,
+            totalEdges: edges.length,
+            orphanCount,
+            hubCount,
+            avgDegree,
+          }
+
+          // 5. Crawl budget / internal linking analysis (additive, retro-compatible).
+          // GraphNode is structurally a NodeMetric, so nodes/edges feed in directly.
+          const homeIds = nodes.filter((n) => homeSlugs.has(n.slug)).map((n) => n.id)
+          const crawl = computeUnderLinked(nodes, edges, { topN: 20, homeIds })
+
+          // Annotate each node with its crawl depth from home (optional field) so the
+          // graph view can colour/group by crawl distance without a second pass.
+          for (const node of nodes) {
+            const d = crawl.depthById.get(node.id)
+            node.depth = typeof d === 'number' ? d : null
+          }
+
+          const responseData = {
+            nodes,
+            edges,
+            stats,
+            crawlBudget: crawl.summary,
+            underLinked: crawl.items,
+          }
+
+          return responseData
+        },
+        noCache,
+      )
+      return Response.json({ ...result, cached: !built }, { headers: { 'Cache-Control': 'no-store' } })
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Internal server error'
       req.payload.logger.error(`[seo] link-graph error: ${message}`)

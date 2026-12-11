@@ -4,7 +4,7 @@
  * across all target collections, respecting seo-settings configuration.
  */
 
-import type { PayloadHandler } from 'payload'
+import type { Payload, PayloadHandler } from 'payload'
 import type { SeoConfig } from '../types.js'
 import { buildDocPath } from '../helpers/docUrl.js'
 import { fetchAllDocs } from '../helpers/fetchAllDocs.js'
@@ -73,73 +73,73 @@ export function createSitemapHandler(
       },
     })
 
+  const buildXml = async (payload: Payload): Promise<string> => {
+    const siteUrl = resolveSiteUrl(seoConfig)
+    const sitemapConfig: SitemapSettings = (await readSeoSettings(payload))?.sitemap || {}
+
+    // Fetch all published documents from target collections
+    const allDocs = await fetchAllDocs(payload, {
+      collections: targetCollections,
+      depth: 0,
+      maxDocs: sitemapMaxDocs(),
+      strict: true,
+    })
+
+    const urls: SitemapUrl[] = []
+
+    for (const { doc, sourceSlug: collectionSlug } of allDocs) {
+      // Skip drafts
+      if (doc._status === 'draft') continue
+      // Skip documents the editor explicitly removed from indexing. sitemap.xml is a
+      // PUBLIC, anonymous endpoint built with overrideAccess: true — without this filter
+      // it published the URLs of noindex pages (post-purchase thank-you, private pricing,
+      // test landing pages) and contradicted /llms.txt, which already honours the flag.
+      if (doc.noindex === true || doc?.meta?.noindex === true) continue
+
+      const slug: string = doc.slug || ''
+
+      if (isExcludedFromSitemap(slug, sitemapConfig)) continue
+
+      // Prefix by the collection route (posts → /posts/<slug> by default):
+      // emitting the bare slug for a `posts` document declares a 404 to
+      // Googlebot and wastes crawl budget.
+      const path = buildDocPath(slug, collectionSlug, seoConfig?.collectionRoutes)
+      const { priority, changefreq } = sitemapHints(slug, collectionSlug, sitemapConfig)
+
+      urls.push({
+        loc: `${siteUrl}${path}`,
+        lastmod: doc.updatedAt
+          ? new Date(doc.updatedAt).toISOString().split('T')[0]
+          : undefined,
+        changefreq,
+        priority: priority.toFixed(1),
+      })
+    }
+
+    // Build XML
+    let xml = '<?xml version="1.0" encoding="UTF-8"?>\n'
+    xml += '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+    for (const url of urls) {
+      xml += '  <url>\n'
+      xml += `    <loc>${escapeXml(url.loc)}</loc>\n`
+      if (url.lastmod) xml += `    <lastmod>${url.lastmod}</lastmod>\n`
+      if (url.changefreq) xml += `    <changefreq>${url.changefreq}</changefreq>\n`
+      if (url.priority) xml += `    <priority>${url.priority}</priority>\n`
+      xml += '  </url>\n'
+    }
+    xml += '</urlset>'
+
+    return xml
+  }
+
   return async (req) => {
     try {
-      // Serve the rendered XML when it is still warm. Without this, every anonymous
+      // Serve the rendered XML while it is warm, and build it once. Without this, every anonymous
       // hit re-scanned the whole corpus — the most expensive request in the plugin,
       // on its only unauthenticated (and deliberately un-rate-limited) endpoint.
       // Staleness stays bounded by the cache TTL, which is well under the one-hour
       // Cache-Control this endpoint has always advertised.
-      const cachedXml = seoCache.get<string>(cacheKey)
-      if (typeof cachedXml === 'string') return xmlResponse(cachedXml)
-
-      const siteUrl = resolveSiteUrl(seoConfig)
-      const sitemapConfig: SitemapSettings = (await readSeoSettings(req.payload))?.sitemap || {}
-
-      // Fetch all published documents from target collections
-      const allDocs = await fetchAllDocs(req.payload, {
-        collections: targetCollections,
-        depth: 0,
-        maxDocs: sitemapMaxDocs(),
-        strict: true,
-      })
-
-      const urls: SitemapUrl[] = []
-
-      for (const { doc, sourceSlug: collectionSlug } of allDocs) {
-        // Skip drafts
-        if (doc._status === 'draft') continue
-        // Skip documents the editor explicitly removed from indexing. sitemap.xml is a
-        // PUBLIC, anonymous endpoint built with overrideAccess: true — without this filter
-        // it published the URLs of noindex pages (post-purchase thank-you, private pricing,
-        // test landing pages) and contradicted /llms.txt, which already honours the flag.
-        if (doc.noindex === true || doc?.meta?.noindex === true) continue
-
-        const slug: string = doc.slug || ''
-
-        if (isExcludedFromSitemap(slug, sitemapConfig)) continue
-
-        // Prefix by the collection route (posts → /posts/<slug> by default):
-        // emitting the bare slug for a `posts` document declares a 404 to
-        // Googlebot and wastes crawl budget.
-        const path = buildDocPath(slug, collectionSlug, seoConfig?.collectionRoutes)
-        const { priority, changefreq } = sitemapHints(slug, collectionSlug, sitemapConfig)
-
-        urls.push({
-          loc: `${siteUrl}${path}`,
-          lastmod: doc.updatedAt
-            ? new Date(doc.updatedAt).toISOString().split('T')[0]
-            : undefined,
-          changefreq,
-          priority: priority.toFixed(1),
-        })
-      }
-
-      // Build XML
-      let xml = '<?xml version="1.0" encoding="UTF-8"?>\n'
-      xml += '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
-      for (const url of urls) {
-        xml += '  <url>\n'
-        xml += `    <loc>${escapeXml(url.loc)}</loc>\n`
-        if (url.lastmod) xml += `    <lastmod>${url.lastmod}</lastmod>\n`
-        if (url.changefreq) xml += `    <changefreq>${url.changefreq}</changefreq>\n`
-        if (url.priority) xml += `    <priority>${url.priority}</priority>\n`
-        xml += '  </url>\n'
-      }
-      xml += '</urlset>'
-
-      seoCache.set(cacheKey, xml)
-      return xmlResponse(xml)
+      return xmlResponse(await seoCache.getOrBuild(cacheKey, () => buildXml(req.payload)))
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Internal server error'
       req.payload.logger.error(`[seo] sitemap.xml generation error: ${message}`)

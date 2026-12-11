@@ -19,6 +19,7 @@ import type {
 } from 'payload'
 import { buildDocPath, type CollectionRoutes } from '../helpers/docUrl.js'
 import { normalizeFromPath } from '../helpers/redirectSafety.js'
+import { readPublicDoc } from '../helpers/publicDoc.js'
 
 /** `context` key holding the public slugs, per document: a bulk update shares one context. */
 const CONTEXT_KEY = 'seoPublicSlugs'
@@ -34,26 +35,6 @@ async function nonBlocking(req: PayloadRequest, task: () => Promise<void>): Prom
     req.payload.logger.error(`[seo] Auto-redirect failed: ${err instanceof Error ? err.message : 'unknown'}`)
     if (inTransaction) throw err
   }
-}
-
-/** The slug the public site serves for this document, if it is online. */
-async function readPublicSlug(
-  req: PayloadRequest,
-  collection: SanitizedCollectionConfig,
-  id: number | string,
-): Promise<unknown> {
-  // `draft: false` reads the document itself, which draft saves never touch.
-  const current = (await req.payload.findByID({
-    collection: collection.slug,
-    id,
-    depth: 0,
-    draft: false,
-    overrideAccess: true,
-    disableErrors: true,
-    req,
-  })) as Record<string, unknown> | null
-  if (collection.versions?.drafts && current?._status !== 'published') return undefined
-  return current?.slug
 }
 
 /** Point `from` at `to`, keeping every stored rule one hop long and loop-free. */
@@ -103,7 +84,7 @@ export function createAutoRedirectHooks(
     if (operation !== 'update' || originalDoc?.id === undefined || data?._status === 'draft') return data
 
     await nonBlocking(req, async () => {
-      const slug = await readPublicSlug(req, collection, originalDoc.id)
+      const slug = (await readPublicDoc(req, collection, originalDoc.id))?.slug
       if (typeof slug !== 'string' || !slug) return
       // `req.context`, not the `context` argument: a Local API call given `req` may replace the object.
       const store = (req.context[CONTEXT_KEY] ??= {}) as SlugStore

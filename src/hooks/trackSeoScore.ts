@@ -1,6 +1,7 @@
 /**
  * SEO Score tracking hook.
- * Automatically records a score snapshot after each document save.
+ * Records the score of what gets published: one snapshot per document and per
+ * hour, holding the latest state. Draft saves and autosaves are ignored.
  *
  * Usage (in plugin.ts):
  *   collection.hooks.afterChange = [
@@ -9,202 +10,111 @@
  *   ]
  */
 
-import type { CollectionAfterChangeHook, GlobalAfterChangeHook } from 'payload'
-import type { SeoConfig } from '../types.js'
+import type { CollectionAfterChangeHook, GlobalAfterChangeHook, PayloadRequest } from 'payload'
+import type { SeoConfig, SeoInput } from '../types.js'
 import { analyzeSeo } from '../index.js'
 import { buildSeoInputFromDoc } from '../endpoints/validate.js'
 import { countWords } from '../helpers.js'
 import { extractDocContent } from '../helpers/extractDocContent.js'
-import { invalidateContentCaches } from '../helpers/contentCaches.js'
 import { loadMergedConfig } from '../helpers/loadMergedConfig.js'
 
-/** Minimum interval between snapshots in milliseconds (1 hour) */
-const RATE_LIMIT_MS = 60 * 60 * 1000
+/** Saves within this window of a snapshot update it instead of adding one (1 hour). */
+const SNAPSHOT_WINDOW_MS = 60 * 60 * 1000
+
+/** Add or refresh the snapshot of one document. Never throws. */
+async function recordSnapshot(
+  req: PayloadRequest,
+  seoConfig: SeoConfig | undefined,
+  target: { documentId: string; collection: string },
+  doc: Record<string, unknown>,
+  seoInput: SeoInput,
+): Promise<void> {
+  try {
+    const recent = await req.payload.find({
+      collection: 'seo-score-history',
+      where: {
+        and: [
+          { documentId: { equals: target.documentId } },
+          { collection: { equals: target.collection } },
+        ],
+      },
+      sort: '-snapshotDate',
+      limit: 1,
+      depth: 0,
+      overrideAccess: true,
+    })
+    const last = recent.docs[0] as { id: number | string; snapshotDate?: string } | undefined
+    const lastDate = last?.snapshotDate ? new Date(last.snapshotDate).getTime() : 0
+
+    // The dashboard's config: SeoSettings merged in and the locale of the saved
+    // document resolved, or the history drifts from the scores shown elsewhere.
+    const { config: mergedConfig } = await loadMergedConfig(req.payload, seoConfig, {
+      reqLocale: req.locale as string | undefined,
+    })
+    const analysis = analyzeSeo(seoInput, mergedConfig)
+    const data = {
+      ...target,
+      score: analysis.score,
+      level: analysis.level,
+      focusKeyword: seoInput.focusKeyword || '',
+      wordCount: countWords(extractDocContent(doc).text),
+      checksSummary: {
+        pass: analysis.checks.filter((c) => c.status === 'pass').length,
+        warning: analysis.checks.filter((c) => c.status === 'warning').length,
+        fail: analysis.checks.filter((c) => c.status === 'fail').length,
+      },
+    }
+
+    if (last && Date.now() - lastDate < SNAPSHOT_WINDOW_MS) {
+      // The date stays: the window must not slide for as long as someone edits.
+      await req.payload.update({ collection: 'seo-score-history', id: last.id, data, overrideAccess: true })
+    } else {
+      await req.payload.create({
+        collection: 'seo-score-history',
+        data: { ...data, snapshotDate: new Date().toISOString() },
+        overrideAccess: true,
+      })
+    }
+  } catch (error) {
+    // Fire-and-forget: log but never block the save
+    req.payload.logger.error(`[seo] trackSeoScore error: ${error instanceof Error ? error.message : 'unknown'}`)
+  }
+}
 
 export function createTrackSeoScoreHook(seoConfig?: SeoConfig): CollectionAfterChangeHook {
   return async ({ doc, collection, req }) => {
-    // Fire-and-forget — don't block the save
-    const doTrack = async () => {
-      try {
-        const collectionSlug =
-          typeof collection === 'string' ? collection : collection?.slug
-        if (!collectionSlug || !doc?.id) return
-
-        // Rate limit: check if last snapshot is recent enough
-        const recentSnapshots = await req.payload.find({
-          collection: 'seo-score-history',
-          where: {
-            and: [
-              { documentId: { equals: String(doc.id) } },
-              { collection: { equals: collectionSlug } },
-            ],
-          },
-          sort: '-snapshotDate',
-          limit: 1,
-          depth: 0,
-          overrideAccess: true,
-        })
-
-        if (recentSnapshots.docs.length > 0) {
-          const lastSnapshot = recentSnapshots.docs[0] as Record<string, unknown>
-          const lastDate = lastSnapshot.snapshotDate
-            ? new Date(lastSnapshot.snapshotDate as string).getTime()
-            : 0
-          if (Date.now() - lastDate < RATE_LIMIT_MS) {
-            return // Too soon — skip
-          }
-        }
-
-        // Build SEO input and run analysis with the dashboard's config: SeoSettings
-        // merged in and the locale of the saved document resolved, or the history
-        // drifts from the scores shown everywhere else.
-        const seoInput = buildSeoInputFromDoc(doc, collectionSlug)
-        const { config: mergedConfig } = await loadMergedConfig(req.payload, seoConfig, {
-          reqLocale: req.locale as string | undefined,
-        })
-        const analysis = analyzeSeo(seoInput, mergedConfig)
-
-        // Compute word count using shared extraction helper
-        const wordCount = countWords(extractDocContent(doc).text)
-
-        // Compute checks summary
-        const checksSummary = {
-          pass: analysis.checks.filter((c) => c.status === 'pass').length,
-          warning: analysis.checks.filter((c) => c.status === 'warning').length,
-          fail: analysis.checks.filter((c) => c.status === 'fail').length,
-        }
-
-        // Save snapshot
-        await req.payload.create({
-          collection: 'seo-score-history',
-          data: {
-            documentId: String(doc.id),
-            collection: collectionSlug,
-            score: analysis.score,
-            level: analysis.level,
-            focusKeyword: seoInput.focusKeyword || '',
-            wordCount,
-            checksSummary,
-            snapshotDate: new Date().toISOString(),
-          },
-          overrideAccess: true,
-        })
-
-        // (Caches are invalidated synchronously on save — see
-        // invalidateContentCaches() in the hook body. Doing it here would be skipped by the rate-limit.)
-      } catch (error) {
-        // Fire-and-forget: log but never block the save
-        req.payload.logger.error(`[seo] trackSeoScore error: ${error instanceof Error ? error.message : 'unknown'}`)
-      }
+    const collectionSlug = typeof collection === 'string' ? collection : collection?.slug
+    if (collectionSlug && doc?.id && doc._status !== 'draft') {
+      // Fire-and-forget — don't block the save
+      void recordSnapshot(
+        req,
+        seoConfig,
+        { documentId: String(doc.id), collection: collectionSlug },
+        doc,
+        buildSeoInputFromDoc(doc, collectionSlug),
+      )
     }
-
-    // Invalidate the expensive caches synchronously on every save (by prefix so
-    // all locale variants are cleared). Runs OUTSIDE the rate-limited doTrack()
-    // below — otherwise a second edit within the snapshot window would serve stale data.
-    invalidateContentCaches()
-
-    // Run async without awaiting (fire-and-forget)
-    void doTrack()
-
     return doc
   }
 }
 
 /**
  * SEO Score tracking hook for Globals.
- * Same fire-and-forget pattern as the collection variant, but uses
- * `global.slug` and stores `collection: 'global:<slug>'` as discriminator.
+ * Stores `collection: 'global:<slug>'` as discriminator, and the slug as document id.
  */
 export function createTrackSeoScoreGlobalHook(seoConfig?: SeoConfig): GlobalAfterChangeHook {
   return async ({ doc, global, req }) => {
-    // Fire-and-forget — don't block the save
-    const doTrack = async () => {
-      try {
-        const globalSlug = global?.slug
-        if (!globalSlug) return
-
-        const discriminator = `global:${globalSlug}`
-
-        // For globals there is no per-document id, use the slug as documentId
-        const documentId = globalSlug
-
-        // Rate limit: check if last snapshot is recent enough
-        const recentSnapshots = await req.payload.find({
-          collection: 'seo-score-history',
-          where: {
-            and: [
-              { documentId: { equals: documentId } },
-              { collection: { equals: discriminator } },
-            ],
-          },
-          sort: '-snapshotDate',
-          limit: 1,
-          depth: 0,
-          overrideAccess: true,
-        })
-
-        if (recentSnapshots.docs.length > 0) {
-          const lastSnapshot = recentSnapshots.docs[0] as Record<string, unknown>
-          const lastDate = lastSnapshot.snapshotDate
-            ? new Date(lastSnapshot.snapshotDate as string).getTime()
-            : 0
-          if (Date.now() - lastDate < RATE_LIMIT_MS) {
-            return // Too soon — skip
-          }
-        }
-
-        // Build SEO input and run analysis
-        const seoInput = {
-          ...buildSeoInputFromDoc(doc, discriminator),
-          isGlobal: true,
-        }
-        const { config: mergedConfig } = await loadMergedConfig(req.payload, seoConfig, {
-          reqLocale: req.locale as string | undefined,
-        })
-        const analysis = analyzeSeo(seoInput, mergedConfig)
-
-        // Compute word count using shared extraction helper
-        const wordCount = countWords(extractDocContent(doc).text)
-
-        // Compute checks summary
-        const checksSummary = {
-          pass: analysis.checks.filter((c) => c.status === 'pass').length,
-          warning: analysis.checks.filter((c) => c.status === 'warning').length,
-          fail: analysis.checks.filter((c) => c.status === 'fail').length,
-        }
-
-        // Save snapshot
-        await req.payload.create({
-          collection: 'seo-score-history',
-          data: {
-            documentId,
-            collection: discriminator,
-            score: analysis.score,
-            level: analysis.level,
-            focusKeyword: seoInput.focusKeyword || '',
-            wordCount,
-            checksSummary,
-            snapshotDate: new Date().toISOString(),
-          },
-          overrideAccess: true,
-        })
-
-        // (Caches are invalidated synchronously on save — see
-        // invalidateContentCaches() in the hook body. Doing it here would be skipped by the rate-limit.)
-      } catch (error) {
-        // Fire-and-forget: log but never block the save
-        req.payload.logger.error(`[seo] trackSeoScoreGlobal error: ${error instanceof Error ? error.message : 'unknown'}`)
-      }
+    const globalSlug = global?.slug
+    if (globalSlug && doc?._status !== 'draft') {
+      const discriminator = `global:${globalSlug}`
+      void recordSnapshot(
+        req,
+        seoConfig,
+        { documentId: globalSlug, collection: discriminator },
+        doc,
+        { ...buildSeoInputFromDoc(doc, discriminator), isGlobal: true },
+      )
     }
-
-    // Invalidate the expensive caches synchronously on every save (by prefix so
-    // all locale variants are cleared). Runs OUTSIDE the rate-limited doTrack()
-    // below — otherwise a second edit within the snapshot window would serve stale data.
-    invalidateContentCaches()
-
-    // Run async without awaiting (fire-and-forget)
-    void doTrack()
-
     return doc
   }
 }
