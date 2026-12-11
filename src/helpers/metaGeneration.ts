@@ -31,10 +31,13 @@ export const DESC_PREFIXES = [
 
 /** Strip HTML tags and normalize whitespace */
 export function cleanText(text: string): string {
-  return text
-    .replace(/<[^>]+>/g, '')
-    .replace(/\s+/g, ' ')
-    .trim()
+  let out = text
+  let previous: string
+  do {
+    previous = out
+    out = out.replace(/<[^>]+>/g, '')
+  } while (out !== previous)
+  return out.replace(/\s+/g, ' ').trim()
 }
 
 /** Truncate to maxLen, keeping full words. Optionally append ellipsis. */

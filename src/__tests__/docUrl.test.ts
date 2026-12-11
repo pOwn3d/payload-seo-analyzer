@@ -228,3 +228,18 @@ describe('sitemap-config preview matches sitemap.xml', () => {
     delete process.env.NEXT_PUBLIC_SERVER_URL
   })
 })
+
+describe('slashes around URL parts', () => {
+  it('are trimmed from the site URL and the slug, and kept inside them', () => {
+    expect(buildDocUrl(`${SITE}///`, '//a//b//', 'pages')).toBe(`${SITE}/a//b`)
+    expect(buildDocUrl('///', '///', 'pages')).toBe('')
+  })
+
+  it('are handled in linear time', () => {
+    const slashes = '/'.repeat(100_000)
+    const start = performance.now()
+    buildDocUrl(`${SITE}${slashes}x`, `a${slashes}b`, 'pages')
+
+    expect(performance.now() - start).toBeLessThan(1000)
+  })
+})
