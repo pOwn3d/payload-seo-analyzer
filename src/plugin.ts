@@ -40,6 +40,7 @@ import { createAiOptimizeHandler } from './endpoints/aiOptimize.js'
 import { createAiAltTextHandler, createAltTextAuditHandler } from './endpoints/aiAltText.js'
 import { createAiContentBriefHandler } from './endpoints/aiContentBrief.js'
 import { createAiOptimizeBulkHandler } from './endpoints/aiOptimizeBulk.js'
+import { createApplyFieldsHandler } from './endpoints/applyFields.js'
 import { createCannibalizationHandler } from './endpoints/cannibalization.js'
 import { createExternalLinksHandler } from './endpoints/externalLinks.js'
 import { createSitemapConfigHandler } from './endpoints/sitemapConfig.js'
@@ -627,6 +628,12 @@ export const seoAnalyzerPlugin =
         path: `${basePath}/breadcrumb`,
         method: 'get',
         handler: createBreadcrumbHandler(targetCollections),
+      },
+      // The dashboard's own edits (inline meta, cornerstone, reviewed, CTR suggestion)
+      {
+        path: `${basePath}/apply-fields`,
+        method: 'patch',
+        handler: createApplyFieldsHandler(targetCollections),
       },
     )
 

@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState, useMemo, useCallback, useId } from 'react'
 import { ContentDecaySection } from './ContentDecaySection.js'
+import { applyDocFields } from './applyDocFields.js'
 import { useDashboardT, useSeoLocale } from '../hooks/useSeoLocale.js'
 import { escapeHtml } from '../helpers/escapeHtml.js'
 import type { DashboardTranslations } from '../dashboard-i18n.js'
@@ -811,6 +812,8 @@ export function SeoView() {
   const [bulkOptimizing, setBulkOptimizing] = useState(false)
   const [bulkApplying, setBulkApplying] = useState(false)
   const [bulkApplied, setBulkApplied] = useState(false)
+  // At least one write of the last action went to a draft: the listed values are unchanged.
+  const [savedAsDraft, setSavedAsDraft] = useState(false)
   const [bulkPreview, setBulkPreview] = useState<{ results: BulkPreviewRow[]; capped: boolean; total: number } | null>(null)
   const PAGE_SIZE = 50
 
@@ -1063,23 +1066,25 @@ export function SeoView() {
   // B2: Bulk mark/unmark cornerstone
   const handleBulkCornerstone = useCallback(
     async (value: boolean) => {
+      let drafted = false
+      const failures: string[] = []
+      setSaveError(null)
+      setSavedAsDraft(false)
       for (const key of selectedIds) {
         const [collection, id] = key.split('::')
         try {
-          await fetch(`/api/${collection}/${id}`, {
-            method: 'PATCH',
-            headers: { 'Content-Type': 'application/json' },
-            credentials: 'include',
-            body: JSON.stringify({ isCornerstone: value }),
-          })
-        } catch {
-          /* skip */
+          const result = await applyDocFields(collection!, id!, { isCornerstone: value })
+          drafted ||= result.savedAsDraft
+        } catch (e) {
+          failures.push(`${key.replace('::', '/')} — ${e instanceof Error ? e.message : 'error'}`)
         }
       }
+      setSavedAsDraft(drafted)
+      if (failures.length > 0) setSaveError(`${t.seoView.errorSaving}: ${failures.join(' ; ')}`)
       setSelectedIds(new Set())
       fetchAudit()
     },
-    [selectedIds, fetchAudit],
+    [selectedIds, fetchAudit, t],
   )
 
   // Bulk AI meta optimization — DRY-RUN first: ask the server to propose meta for a set of pages
@@ -1137,13 +1142,18 @@ export function SeoView() {
       metaDescription: r.after.metaDescription,
       focusKeyword: r.after.focusKeyword,
     }))
+    setSavedAsDraft(false)
     try {
-      await fetch('/api/seo-plugin/ai-optimize-bulk', {
+      const res = await fetch('/api/seo-plugin/ai-optimize-bulk', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
         body: JSON.stringify({ corrections, apply: true, limit: 100 }),
       })
+      if (res.ok) {
+        const data = (await res.json()) as { results?: Array<{ savedAsDraft?: boolean }> }
+        setSavedAsDraft(!!data.results?.some((r) => r.savedAsDraft))
+      }
     } catch {
       /* ignore */
     }
@@ -1197,14 +1207,18 @@ export function SeoView() {
     async (item: AuditItem, metaTitle: string, metaDescription: string) => {
       setSaving(true)
       setSaveError(null)
+      setSavedAsDraft(false)
+      // Only what was edited: the listed values are the published ones, and sending
+      // them back would overwrite the draft's.
+      const meta = {
+        ...(metaTitle !== (item.metaTitle || '') && { title: metaTitle }),
+        ...(metaDescription !== (item.metaDescription || '') && { description: metaDescription }),
+      }
       try {
-        const res = await fetch(`/api/${item.collection}/${item.id}`, {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          credentials: 'include',
-          body: JSON.stringify({ meta: { title: metaTitle, description: metaDescription } }),
-        })
-        if (!res.ok) throw new Error(`HTTP ${res.status}`)
+        if (Object.keys(meta).length > 0) {
+          const result = await applyDocFields(item.collection, item.id, { meta })
+          setSavedAsDraft(result.savedAsDraft)
+        }
         setExpandedId(null)
         fetchAudit()
       } catch (e) {
@@ -1629,6 +1643,17 @@ export function SeoView() {
       )}
 
       {/* Content Decay */}
+      {savedAsDraft && (
+        <div role="status" style={{ padding: '10px 14px', marginBottom: 12, borderRadius: 8, border: `1px solid ${V.orange}`, fontSize: 12, fontWeight: 600, color: V.text }}>
+          {t.seoView.savedAsDraftNote}
+        </div>
+      )}
+      {saveError && !expandedId && (
+        <div role="alert" style={{ padding: '10px 14px', marginBottom: 12, borderRadius: 8, border: `1px solid ${V.red}`, fontSize: 12, fontWeight: 600, color: V.red }}>
+          {saveError}
+        </div>
+      )}
+
       <ContentDecaySection items={items as AuditItem[]} />
 
       {/* Filters */}

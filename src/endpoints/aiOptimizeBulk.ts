@@ -7,7 +7,8 @@
  * combined with `collection`. For each page it runs the same scan→propose→validate pipeline as
  * /ai-optimize and returns a **before → after report**:
  *   - apply: false (default) → DRY-RUN, nothing is written (preview / CSV export)
- *   - apply: true            → writes the optimized meta to the DB (payload.update)
+ *   - apply: true            → writes the optimized meta, in the `?locale=` of the request.
+ *     On a document whose latest version is a draft, saved to that draft (`savedAsDraft`).
  *
  * Meta only by design (title, description, focus keyword when empty/incoherent) — never body
  * content. Sequential + bounded (SQLite single-writer; avoids hammering the LLM). Admin only.
@@ -18,12 +19,19 @@ import { parseJsonBody } from '../helpers/parseBody.js'
 import { loadMergedConfig } from '../helpers/loadMergedConfig.js'
 import { optimizeDocMeta } from './aiOptimize.js'
 import { truncateWords } from '../helpers/metaGeneration.js'
+import { contentLocale, draftSafeUpdate } from '../helpers/draftSafeUpdate.js'
 
 const TITLE_MAX = 70
 const DESC_MAX = 160
 const KEYWORD_MAX = 60
 
 import { isSeoAdminRequest as isAdmin } from '../helpers/isAdmin.js'
+
+/** Meta patch holding only the values there are: an absent one keeps the document's. */
+function metaPatch(title: string, description: string): Record<string, string> | undefined {
+  if (!title && !description) return undefined
+  return { ...(title && { title }), ...(description && { description }) }
+}
 
 interface BulkRow {
   collection: string
@@ -33,6 +41,7 @@ interface BulkRow {
   after: { metaTitle: string; metaDescription: string; focusKeyword: string }
   changed: boolean
   applied: boolean
+  savedAsDraft?: boolean
   method?: 'ai' | 'heuristic'
   error?: string
 }
@@ -61,7 +70,7 @@ export function createAiOptimizeBulkHandler(
       if (apply && corrections && corrections.length > 0) {
         let applied = 0
         let i = 0
-        const rows: Array<{ collection: string; id: string; applied: boolean; error?: string }> = []
+        const rows: Array<{ collection: string; id: string; applied: boolean; savedAsDraft?: boolean; error?: string }> = []
         for (const c of corrections.slice(0, MAX)) {
           i++
           const collection = typeof c.collection === 'string' ? c.collection : defaultCollection
@@ -72,13 +81,14 @@ export function createAiOptimizeBulkHandler(
           const metaDescription = typeof c.metaDescription === 'string' ? truncateWords(c.metaDescription.trim(), DESC_MAX) : ''
           const focusKeyword = typeof c.focusKeyword === 'string' ? c.focusKeyword.trim().slice(0, KEYWORD_MAX) : ''
           const patch: Record<string, unknown> = {}
-          if (metaTitle || metaDescription) patch.meta = { title: metaTitle, description: metaDescription }
+          const meta = metaPatch(metaTitle, metaDescription)
+          if (meta) patch.meta = meta
           if (focusKeyword) patch.focusKeyword = focusKeyword
           try {
             if (Object.keys(patch).length > 0) {
-              await req.payload.update({ collection, id, data: patch, overrideAccess: true })
+              const { savedAsDraft } = await draftSafeUpdate(req, { collection, id, data: patch, overrideAccess: true })
               applied++
-              rows.push({ collection, id, applied: true })
+              rows.push({ collection, id, applied: true, savedAsDraft })
             }
           } catch (e) {
             rows.push({ collection, id, applied: false, error: e instanceof Error ? e.message : 'error' })
@@ -137,6 +147,9 @@ export function createAiOptimizeBulkHandler(
             mergedConfig,
             apiKey,
             model,
+            locale: contentLocale(req),
+            // Admin-only endpoint: scan what the write below will be applied to.
+            draft: true,
           })
           if (!r.ok || !r.current || !r.suggestions) {
             results.push({
@@ -164,16 +177,21 @@ export function createAiOptimizeBulkHandler(
             after.focusKeyword !== before.focusKeyword
 
           let didApply = false
+          let savedAsDraft: boolean | undefined
           if (apply && changed) {
             const patch: Record<string, unknown> = {}
-            if (after.metaTitle || after.metaDescription) {
-              patch.meta = { title: after.metaTitle, description: after.metaDescription }
-            }
+            const meta = metaPatch(after.metaTitle, after.metaDescription)
+            if (meta) patch.meta = meta
             if (after.focusKeyword && after.focusKeyword !== before.focusKeyword) {
               patch.focusKeyword = after.focusKeyword
             }
             if (Object.keys(patch).length > 0) {
-              await req.payload.update({ collection: target.collection, id: target.id, data: patch, overrideAccess: true })
+              ;({ savedAsDraft } = await draftSafeUpdate(req, {
+                collection: target.collection,
+                id: target.id,
+                data: patch,
+                overrideAccess: true,
+              }))
               didApply = true
               applied++
             }
@@ -187,6 +205,7 @@ export function createAiOptimizeBulkHandler(
             after,
             changed,
             applied: didApply,
+            savedAsDraft,
             method: r.method,
           })
         } catch (e) {

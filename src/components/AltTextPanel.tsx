@@ -1,6 +1,7 @@
 'use client'
 
 import React, { useCallback, useEffect, useState } from 'react'
+import { useDashboardT } from '../hooks/useSeoLocale.js'
 
 const C = {
   text: 'var(--theme-text, #1a1a1a)',
@@ -59,11 +60,13 @@ interface RowState {
   busy?: boolean
   alt?: string
   applied?: boolean
+  savedAsDraft?: boolean
   error?: string
 }
 
 export function AltTextPanel({ locale }: { locale: 'fr' | 'en' }) {
   const s = S[locale] ?? S.fr
+  const t = useDashboardT()
   const [items, setItems] = useState<Item[] | null>(null)
   const [collection, setCollection] = useState('media')
   const [missingCount, setMissingCount] = useState(0)
@@ -138,7 +141,7 @@ export function AltTextPanel({ locale }: { locale: 'fr' | 'en' }) {
         setRow(item.id, { busy: false, error: json.error || `Error ${res.status}` })
         return
       }
-      setRow(item.id, { busy: false, applied: true })
+      setRow(item.id, { busy: false, applied: true, savedAsDraft: json.savedAsDraft === true })
     } catch (e) {
       setRow(item.id, { busy: false, error: e instanceof Error ? e.message : 'Network error' })
     }
@@ -239,7 +242,9 @@ export function AltTextPanel({ locale }: { locale: 'fr' | 'en' }) {
                       </div>
                       <div style={{ flexShrink: 0 }}>
                         {rs.applied ? (
-                          <span style={{ fontSize: 11, fontWeight: 700, color: C.green }}>{s.applied}</span>
+                          <span style={{ fontSize: 11, fontWeight: 700, color: rs.savedAsDraft ? C.sub : C.green }}>
+                            {rs.savedAsDraft ? t.seoView.savedAsDraftNote : s.applied}
+                          </span>
                         ) : rs.alt !== undefined ? (
                           <button type="button" onClick={() => void apply(item)} disabled={rs.busy} style={btn(C.green)}>
                             {rs.busy ? s.generating : s.apply}

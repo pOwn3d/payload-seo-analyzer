@@ -38,7 +38,8 @@ import {
   generateMetaDescription as heuristicDescription,
 } from '../helpers/metaGeneration.js'
 import type { SeoConfig } from '../types.js'
-import { isSeoPanelUser } from '../helpers/isAdmin.js'
+import { isSeoAdminRequest, isSeoPanelUser } from '../helpers/isAdmin.js'
+import { contentLocale } from '../helpers/draftSafeUpdate.js'
 import { DEFAULT_AI_MODEL } from '../helpers/aiModel.js'
 
 // Server-side rule bounds — match the SEO engine's expectations so applied values are compliant.
@@ -218,13 +219,30 @@ export interface OptimizeMetaResult {
  */
 export async function optimizeDocMeta(
   payload: Payload,
-  opts: { collection: string; id: string; mergedConfig: SeoConfig; apiKey?: string; model?: string },
+  opts: {
+    collection: string
+    id: string
+    mergedConfig: SeoConfig
+    apiKey?: string
+    model?: string
+    /** Content locale to scan; no fallback, so another language is never proposed back. */
+    locale?: string
+    /** Scan the latest version rather than the published one. */
+    draft?: boolean
+  },
 ): Promise<OptimizeMetaResult> {
   const { collection, id, mergedConfig } = opts
 
   let doc: Record<string, unknown>
   try {
-    doc = (await payload.findByID({ collection, id, depth: 1, overrideAccess: true })) as Record<string, unknown>
+    doc = (await payload.findByID({
+      collection,
+      id,
+      depth: 1,
+      overrideAccess: true,
+      draft: opts.draft,
+      ...(opts.locale ? { locale: opts.locale, fallbackLocale: false as const } : {}),
+    })) as Record<string, unknown>
   } catch {
     return { ok: false, error: `Document not found: ${collection}/${id}`, status: 404 }
   }
@@ -340,6 +358,9 @@ export function createAiOptimizeHandler(
         mergedConfig,
         apiKey: process.env.ANTHROPIC_API_KEY,
         model: process.env.SEO_AI_MODEL,
+        locale: contentLocale(req),
+        // An SEO admin may apply the result, which then lands on the latest version.
+        draft: isSeoAdminRequest(req),
       })
 
       if (!r.ok) {

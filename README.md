@@ -322,12 +322,19 @@ config, since Payload exposes a REST API for every collection.
 | `POST` | `/generate` | Authenticated | Runs your `generateTitle` / `generateDescription` / `generateImage` / `generateURL`. |
 | `POST` | `/suggest-links` | Authenticated | Internal-link suggestions; rate limited to 120/min, index cached 15 min. |
 | `GET` | `/breadcrumb` | Authenticated | Breadcrumb trail for a document. |
+| `PATCH` | `/apply-fields` | Authenticated, then the collection's own `update` access | The dashboard's edits (meta title and description, focus keyword, cornerstone, last-reviewed date). Writes only the fields sent. |
 | `GET` | `/health` | SEO admin | Module health and observability. |
 | `GET` | `/robots.txt` | Public | Generated `robots.txt`. |
 | `POST` | `/robots.txt` | SEO admin | Saves custom robots rules into `seo-settings`. |
 | `GET` | `/sitemap.xml` | Public | Main sitemap. |
 | `GET` | `/sitemap-news.xml` `/sitemap-images.xml` `/sitemap-video.xml` | Public | Specialised sitemaps. |
 | `GET` | `/llms.txt` | Public | AI-discoverability file; 404 unless `SEO_LLMS_TXT=1`. |
+
+**Drafts and locales.** What the plugin writes to your documents (`/apply-fields`, `/ai-optimize-bulk`,
+`/ai-alt-text`) never publishes or unpublishes anything: when the latest version of a document is a draft,
+the values are saved in that draft and go online with your next publish. Writes go to the `?locale=` of the
+request, or the default locale. "Mark reviewed" needs a `contentLastReviewed` field on your collection; the
+plugin does not create it.
 
 ### Feature-gated
 

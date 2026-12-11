@@ -5,6 +5,27 @@ All notable changes to `@consilioweb/payload-seo-analyzer` will be documented in
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **Applying metadata no longer unpublishes a page.** Bulk apply, inline meta editing, cornerstone
+  marking, "mark reviewed", CTR suggestions and AI alt text wrote on top of the latest version: on a
+  published document with a pending draft, the page went offline and the draft replaced the live text.
+  When the latest version is a draft, the values are now saved in that draft, and the dashboard says so.
+- **Only the fields provided are written.** A title-only bulk correction no longer empties the meta
+  description, and an inline edit sends only what was changed.
+- **Writes follow the content locale.** `?locale=en` on `ai-optimize-bulk` and `ai-alt-text` writes
+  English instead of the default locale. `ai-optimize` reads that locale too, without fallback, and
+  for an SEO admin scans the latest version, the one an apply would change.
+- **A refused write is reported.** The CTR panel no longer shows "Applied" when the server refused,
+  and cornerstone marking and "mark reviewed" show the error.
+
+### Added
+
+- `PATCH /api/seo-plugin/apply-fields`, used by the dashboard in place of Payload's REST update. It
+  runs with the caller's access control.
+
 ## [4.2.2] - 2026-09-29
 
 No change to options or schema: nothing to migrate.

@@ -16,6 +16,7 @@ import type { PayloadHandler } from 'payload'
 import type { SeoConfig } from '../types.js'
 import { resolveGscSiteUrl } from '../helpers/gscClient.js'
 import { parseJsonBody } from '../helpers/parseBody.js'
+import { draftSafeUpdate } from '../helpers/draftSafeUpdate.js'
 import { fetchWithRetry } from '../helpers/fetchWithRetry.js'
 import { aiModel } from '../helpers/aiModel.js'
 
@@ -191,8 +192,8 @@ export function createAiAltTextHandler(uploadsCollection: string, seoConfig?: Se
       // Fast path — apply a reviewed alt text without calling the model again.
       if (apply && providedAlt) {
         const alt = providedAlt.slice(0, ALT_MAX)
-        await req.payload.update({ collection, id, data: { alt }, overrideAccess: true })
-        return Response.json({ alt, applied: true, method: 'manual' })
+        const { savedAsDraft } = await draftSafeUpdate(req, { collection, id, data: { alt }, overrideAccess: true })
+        return Response.json({ alt, applied: true, savedAsDraft, method: 'manual' })
       }
 
       const apiKey = process.env.ANTHROPIC_API_KEY
@@ -261,12 +262,13 @@ export function createAiAltTextHandler(uploadsCollection: string, seoConfig?: Se
       }
 
       let applied = false
+      let savedAsDraft: boolean | undefined
       if (apply) {
-        await req.payload.update({ collection, id, data: { alt }, overrideAccess: true })
+        ;({ savedAsDraft } = await draftSafeUpdate(req, { collection, id, data: { alt }, overrideAccess: true }))
         applied = true
       }
 
-      return Response.json({ alt, applied, method: 'ai', model })
+      return Response.json({ alt, applied, savedAsDraft, method: 'ai', model })
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Internal server error'
       req.payload.logger.error(`[seo] ai-alt-text error: ${message}`)

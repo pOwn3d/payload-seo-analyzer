@@ -74,6 +74,7 @@ export interface DashboardTranslations {
     bulkNoChanges: string
     bulkCappedNote: string
     bulkAppliedNote: string
+    savedAsDraftNote: string
     searchPlaceholder: string
     allCollections: string
     allScores: string
@@ -688,6 +689,7 @@ const fr: DashboardTranslations = {
     bulkNoChanges: 'Aucune correction nécessaire sur la sélection.',
     bulkCappedNote: 'limite atteinte (affine la sélection)',
     bulkAppliedNote: '✓ Corrections appliquées. Rafraîchis pour recalculer les scores (une seule fois, après tes lots).',
+    savedAsDraftNote: 'Enregistré dans le brouillon : en ligne à la prochaine publication.',
     searchPlaceholder: 'Rechercher (titre, slug, keyword)...',
     allCollections: 'Toutes les collections',
     allScores: 'Tous les scores',
@@ -1302,6 +1304,7 @@ const en: DashboardTranslations = {
     bulkNoChanges: 'No corrections needed on the selection.',
     bulkCappedNote: 'limit reached (narrow the selection)',
     bulkAppliedNote: '✓ Corrections applied. Refresh to recompute scores (once, after your batches).',
+    savedAsDraftNote: 'Saved in the draft: goes live with the next publish.',
     searchPlaceholder: 'Search (title, slug, keyword)...',
     allCollections: 'All collections',
     allScores: 'All scores',
