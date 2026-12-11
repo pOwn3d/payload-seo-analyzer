@@ -78,7 +78,7 @@ const SIMILARITY_THRESHOLD = 0.7
 export function createDuplicateContentHandler(collections: string[]): PayloadHandler {
   return async (req) => {
     try {
-      if (!isSeoPanelUser(req)) {
+      if (!(await isSeoPanelUser(req))) {
         return Response.json({ error: 'Unauthorized' }, { status: 401 })
       }
 
@@ -86,7 +86,7 @@ export function createDuplicateContentHandler(collections: string[]): PayloadHan
       // Cache-busting forces the full site-wide recomputation this endpoint caches,
       // so it is reserved to SEO admins — the same gate as /audit?nocache=1. A panel
       // user without the role silently gets the cached result instead of a 403.
-      const noCache = url.searchParams.get('nocache') === '1' && isSeoAdminRequest(req)
+      const noCache = url.searchParams.get('nocache') === '1' && (await isSeoAdminRequest(req))
       // Clamp + round the user-supplied threshold so the cache key can't be exploded
       // into unbounded distinct entries (?threshold=0.7001, 0.7002, …).
       const rawThreshold = parseFloat(url.searchParams.get('threshold') || '') || SIMILARITY_THRESHOLD

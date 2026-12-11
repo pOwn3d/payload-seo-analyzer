@@ -13,13 +13,13 @@ import { CannibalizationViewClient } from './CannibalizationViewClient.js'
 import { ViewErrorBoundary } from './ErrorBoundaryClient.js'
 import { seoViewRedirectTarget } from '../helpers/viewAccess.js'
 
-export const CannibalizationView: React.FC<AdminViewServerProps> = (props) => {
+export const CannibalizationView = async (props: AdminViewServerProps): Promise<React.ReactElement> => {
   const { initPageResult } = props
 
   // Not just `!!req.user`: a session on any OTHER auth collection (front-office
   // customers, members…) also populates it, and declaring these views takes the route
   // out of Payload's own canAccessAdmin redirect. See helpers/viewAccess.ts.
-  const denied = seoViewRedirectTarget(initPageResult)
+  const denied = await seoViewRedirectTarget(initPageResult)
   if (denied) { redirect(denied) }
 
   const { req, visibleEntities, permissions, locale } = initPageResult

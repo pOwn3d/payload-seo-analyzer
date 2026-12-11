@@ -2,8 +2,9 @@
  * SEO Rules — Title tag checks (weight: 3, category: critical)
  */
 import type { SeoCheck, SeoInput, AnalysisContext } from '../types.js'
-import { normalizeForComparison, keywordMatchesText } from '../helpers.js'
-import { TITLE_LENGTH_MIN, TITLE_LENGTH_MAX, getPowerWords } from '../constants.js'
+import { normalizeForComparison, keywordMatchesText, findKeywordPositions } from '../helpers.js'
+import { getPowerWords } from '../constants.js'
+import { resolveThresholds } from '../helpers/thresholds.js'
 import { getTranslations } from '../i18n.js'
 
 // Google truncates SERP titles by PIXEL width (~580-600px), not character count.
@@ -34,6 +35,7 @@ export function checkTitle(input: SeoInput, ctx: AnalysisContext): SeoCheck[] {
   const title = input.metaTitle || ''
   const titleLen = title.length
   const kw = ctx.normalizedKeyword
+  const { titleLengthMin: min, titleLengthMax: max } = resolveThresholds(ctx.config.thresholds, ctx.locale)
 
   // 1. Title present and non-empty
   if (!title) {
@@ -45,35 +47,35 @@ export function checkTitle(input: SeoInput, ctx: AnalysisContext): SeoCheck[] {
       category: 'critical',
       weight: 3,
       group: 'title',
-      tip: r.missingTip,
+      tip: r.missingTip(min, max),
     })
     return checks // no point checking further
   }
 
-  // 2. Length TITLE_LENGTH_MIN-TITLE_LENGTH_MAX characters
-  if (titleLen < TITLE_LENGTH_MIN) {
+  // 2. Length within the title thresholds
+  if (titleLen < min) {
     checks.push({
       id: 'title-length',
       label: r.lengthLabel,
       status: 'warning',
-      message: r.lengthShort(titleLen),
+      message: r.lengthShort(titleLen, min, max),
       // SEO desintox: title length is a SERP-display hint, NOT a ranking factor
       // (Google rewrites 60%+ of titles). Informational weight, never critical.
       category: 'bonus',
       weight: 1,
       group: 'title',
-      tip: r.lengthShortTip,
+      tip: r.lengthShortTip(min),
     })
-  } else if (titleLen > TITLE_LENGTH_MAX) {
+  } else if (titleLen > max) {
     checks.push({
       id: 'title-length',
       label: r.lengthLabel,
       status: 'warning',
-      message: r.lengthLong(titleLen),
+      message: r.lengthLong(titleLen, max),
       category: 'bonus',
       weight: 1,
       group: 'title',
-      tip: r.lengthLongTip,
+      tip: r.lengthLongTip(max),
     })
   } else {
     checks.push({
@@ -118,7 +120,7 @@ export function checkTitle(input: SeoInput, ctx: AnalysisContext): SeoCheck[] {
 
     // 4. Keyword in the first 50% of the title
     if (kwPresent) {
-      const kwPos = titleNorm.indexOf(kw)
+      const kwPos = findKeywordPositions(kw, titleNorm)[0] ?? titleNorm.indexOf(kw)
       const halfLen = Math.floor(titleLen / 2)
       const inFirstHalf = kwPos < halfLen
 

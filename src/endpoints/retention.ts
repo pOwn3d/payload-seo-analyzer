@@ -19,7 +19,7 @@ export function createRetentionStatusHandler(retention: RetentionConfig): Payloa
   return async (req) => {
     // SEO admin, not merely a panel user: this describes what a destructive
     // operation would remove.
-    if (!isSeoAdminRequest(req)) return Response.json({ error: 'Forbidden' }, { status: 403 })
+    if (!(await isSeoAdminRequest(req))) return Response.json({ error: 'Forbidden' }, { status: 403 })
     return Response.json({ targets: describeRetention(retention) }, { headers: NO_STORE })
   }
 }
@@ -28,7 +28,7 @@ export function createRetentionStatusHandler(retention: RetentionConfig): Payloa
 export function createRetentionPurgeHandler(retention: RetentionConfig): PayloadHandler {
   return async (req) => {
     try {
-      if (!isSeoAdminRequest(req)) return Response.json({ error: 'Forbidden' }, { status: 403 })
+      if (!(await isSeoAdminRequest(req))) return Response.json({ error: 'Forbidden' }, { status: 403 })
 
       // The windows come from the plugin config, never from the request: a
       // caller must not be able to pass `days: 0` and empty the tables.

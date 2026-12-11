@@ -78,7 +78,7 @@ export function createGenerateHandler(
   return async (req) => {
     try {
       // Authentication check
-      if (!isSeoPanelUser(req)) {
+      if (!(await isSeoPanelUser(req))) {
         return Response.json({ error: 'Unauthorized' }, { status: 401 })
       }
 

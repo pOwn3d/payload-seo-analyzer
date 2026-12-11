@@ -7,7 +7,7 @@
  *                          - { id, apply:true, altText:"..." }   → write the provided text (no LLM call)
  *
  * Gated behind `features.aiFeatures`. The API key is read only from ANTHROPIC_API_KEY (server
- * side). Model: see helpers/aiModel (Sonnet 4.6, vision-capable), overridable via SEO_AI_MODEL.
+ * side). Model: see helpers/aiModel (vision-capable), overridable via SEO_AI_MODEL.
  *
  * Security: the image is fetched server-side and must be on the configured site origin (or
  * SEO_MEDIA_ORIGIN) — SSRF-safe, consistent with the Core Web Vitals endpoint.
@@ -16,11 +16,13 @@ import type { PayloadHandler } from 'payload'
 import type { SeoConfig } from '../types.js'
 import { resolveGscSiteUrl } from '../helpers/gscClient.js'
 import { parseJsonBody } from '../helpers/parseBody.js'
-import { fetchWithRetry } from '../helpers/fetchWithRetry.js'
-import { aiModel } from '../helpers/aiModel.js'
+import { draftSafeUpdate } from '../helpers/draftSafeUpdate.js'
+import { AI_FAILURE_MESSAGES, AiFailure, aiFailureReason, aiModel, askClaude } from '../helpers/aiModel.js'
 
 const ALT_MAX = 125
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024 // 5 MB
+const MAX_CONTEXT_CHARS = 300
+const MAX_IMAGE_REDIRECTS = 3
 
 const SUPPORTED_MIME: Record<string, string> = {
   'image/jpeg': 'image/jpeg',
@@ -31,6 +33,34 @@ const SUPPORTED_MIME: Record<string, string> = {
 }
 
 import { isSeoAdminRequest as isAdmin } from '../helpers/isAdmin.js'
+
+/**
+ * Download the image, each redirect hop checked against the same origins and the size limit
+ * applied while reading. Returns null when the image is too large.
+ */
+async function downloadImage(url: string, siteUrl: string | undefined): Promise<Buffer | null> {
+  let current = url
+  for (let hop = 0; hop <= MAX_IMAGE_REDIRECTS; hop++) {
+    const response = await fetch(current, { redirect: 'manual', signal: AbortSignal.timeout(15_000) })
+    const location = response.status >= 300 && response.status < 400 && response.headers.get('location')
+    if (location) {
+      const next = resolveImageUrl({ url: new URL(location, current).toString() }, siteUrl)
+      if (!next) throw new Error('redirected outside the allowed origins')
+      current = next
+      continue
+    }
+    if (!response.ok) throw new Error(`fetch ${response.status}`)
+    const chunks: Uint8Array[] = []
+    let size = 0
+    for await (const chunk of response.body ?? []) {
+      size += chunk.byteLength
+      if (size > MAX_IMAGE_BYTES) return null // leaving the loop cancels the stream
+      chunks.push(chunk)
+    }
+    return Buffer.concat(chunks)
+  }
+  throw new Error('too many redirects')
+}
 
 /** Resolve an absolute, SSRF-checked image URL from a media doc. Returns null if not allowed. */
 function resolveImageUrl(media: Record<string, unknown>, siteUrl: string | undefined): string | null {
@@ -69,7 +99,7 @@ async function generateAltText(
   mediaType: string,
   language: string,
   context: { filename: string; title?: string },
-): Promise<string | null> {
+): Promise<string> {
   const systemPrompt = `You write concise, descriptive image ALT text for accessibility and SEO.
 Rules:
 - Describe what is actually visible in the image.
@@ -80,38 +110,17 @@ Rules:
 
   const userText = `Filename: ${context.filename}${context.title ? `\nPage/context: ${context.title}` : ''}\nWrite the alt text for this image:`
 
-  const response = await fetchWithRetry('https://api.anthropic.com/v1/messages', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'x-api-key': apiKey,
-      'anthropic-version': '2023-06-01',
-    },
-    body: JSON.stringify({
-      model,
-      max_tokens: 150,
-      system: systemPrompt,
-      messages: [
-        {
-          role: 'user',
-          content: [
-            { type: 'image', source: { type: 'base64', media_type: mediaType, data: base64 } },
-            { type: 'text', text: userText },
-          ],
-        },
-      ],
-    }),
+  const answer = await askClaude({
+    apiKey,
+    model,
+    system: systemPrompt,
+    content: [
+      { type: 'image', source: { type: 'base64', media_type: mediaType, data: base64 } },
+      { type: 'text', text: userText },
+    ],
   })
-
-  if (!response.ok) {
-    const body = await response.text()
-    throw new Error(`Claude API error ${response.status}: ${body}`)
-  }
-
-  const data = (await response.json()) as { stop_reason?: string; content?: Array<{ type: string; text?: string }> }
-  if (data.stop_reason === 'refusal') return null
-  const text = (data.content?.find((b) => b.type === 'text')?.text || '').trim().replace(/^["']|["']$/g, '')
-  if (!text) return null
+  const text = answer.replace(/^["']|["']$/g, '')
+  if (!text) throw new AiFailure('invalid')
   return text.length > ALT_MAX ? text.slice(0, ALT_MAX).trim() : text
 }
 
@@ -121,7 +130,7 @@ Rules:
 export function createAltTextAuditHandler(uploadsCollection: string): PayloadHandler {
   return async (req) => {
     try {
-      if (!isAdmin(req)) return Response.json({ error: 'Forbidden' }, { status: 403 })
+      if (!(await isAdmin(req))) return Response.json({ error: 'Forbidden' }, { status: 403 })
 
       const url = new URL(req.url as string)
       const limit = Math.min(200, Math.max(1, parseInt(url.searchParams.get('limit') || '50', 10)))
@@ -166,7 +175,7 @@ export function createAltTextAuditHandler(uploadsCollection: string): PayloadHan
 export function createAiAltTextHandler(uploadsCollection: string, seoConfig?: SeoConfig): PayloadHandler {
   return async (req) => {
     try {
-      if (!isAdmin(req)) return Response.json({ error: 'Forbidden' }, { status: 403 })
+      if (!(await isAdmin(req))) return Response.json({ error: 'Forbidden' }, { status: 403 })
 
       const body = await parseJsonBody(req)
       // The target collection is NOT taken from the body: `findByID` and
@@ -191,8 +200,8 @@ export function createAiAltTextHandler(uploadsCollection: string, seoConfig?: Se
       // Fast path — apply a reviewed alt text without calling the model again.
       if (apply && providedAlt) {
         const alt = providedAlt.slice(0, ALT_MAX)
-        await req.payload.update({ collection, id, data: { alt }, overrideAccess: true })
-        return Response.json({ alt, applied: true, method: 'manual' })
+        const { savedAsDraft } = await draftSafeUpdate(req, { collection, id, data: { alt }, overrideAccess: true })
+        return Response.json({ alt, applied: true, savedAsDraft, method: 'manual' })
       }
 
       const apiKey = process.env.ANTHROPIC_API_KEY
@@ -231,10 +240,8 @@ export function createAiAltTextHandler(uploadsCollection: string, seoConfig?: Se
       // Fetch the image bytes server-side (SSRF-checked above) and base64-encode for the API.
       let base64: string
       try {
-        const imgResp = await fetch(imageUrl)
-        if (!imgResp.ok) throw new Error(`fetch ${imgResp.status}`)
-        const buf = Buffer.from(await imgResp.arrayBuffer())
-        if (buf.byteLength > MAX_IMAGE_BYTES) {
+        const buf = await downloadImage(imageUrl, siteUrl)
+        if (!buf) {
           return Response.json({ error: 'Image too large for vision (max 5 MB).' }, { status: 413 })
         }
         base64 = buf.toString('base64')
@@ -245,28 +252,26 @@ export function createAiAltTextHandler(uploadsCollection: string, seoConfig?: Se
       const model = aiModel()
       const language = seoConfig?.locale === 'en' ? 'en' : 'fr'
 
-      let alt: string | null
+      let alt: string
       try {
         alt = await generateAltText(apiKey, model, base64, mediaType, language, {
           filename: (media.filename as string) || '',
-          title: typeof body.context === 'string' ? body.context : undefined,
+          title: typeof body.context === 'string' ? body.context.slice(0, MAX_CONTEXT_CHARS) : undefined,
         })
       } catch (e) {
         req.payload.logger.error(`[seo] ai-alt-text Claude error: ${e instanceof Error ? e.message : 'unknown'}`)
-        return Response.json({ error: 'Alt-text generation failed.' }, { status: 502 })
-      }
-
-      if (!alt) {
-        return Response.json({ error: 'The model did not return alt text (possibly declined).' }, { status: 502 })
+        const code = aiFailureReason(e)
+        return Response.json({ error: `Alt-text generation failed. ${AI_FAILURE_MESSAGES[code]}`, code }, { status: 502 })
       }
 
       let applied = false
+      let savedAsDraft: boolean | undefined
       if (apply) {
-        await req.payload.update({ collection, id, data: { alt }, overrideAccess: true })
+        ;({ savedAsDraft } = await draftSafeUpdate(req, { collection, id, data: { alt }, overrideAccess: true }))
         applied = true
       }
 
-      return Response.json({ alt, applied, method: 'ai', model })
+      return Response.json({ alt, applied, savedAsDraft, method: 'ai', model })
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Internal server error'
       req.payload.logger.error(`[seo] ai-alt-text error: ${message}`)

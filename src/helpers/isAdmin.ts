@@ -1,7 +1,7 @@
 /**
  * Shared admin gate for SEO endpoints — single source of truth.
  *
- * Two layers, both required:
+ * Two layers, both required (both ASYNC: always `await` them):
  *
  * 1. `isSeoPanelUser(req)` — the caller must be authenticated **on the host's
  *    admin-panel users collection**. `req.user` alone is not enough: a Payload
@@ -9,11 +9,14 @@
  *    subscribers…), and any of them yields a populated `req.user` on every route,
  *    including this plugin's endpoints. Comparing `req.user.collection` with
  *    `req.payload.config.admin.user` is what separates "authenticated somewhere"
- *    from "authenticated in the admin panel".
+ *    from "authenticated in the admin panel". The collection's own
+ *    `access.admin` is then evaluated, as Payload does for its panel: staff and
+ *    customers may share one collection.
  * 2. `isSeoAdmin(user)` — role check on top of that. Fail-open ONLY when the host
- *    declares no role scheme at all (no `role`, no `roles` on the user), so legit
- *    admins aren't locked out of a default Payload users collection. The presence
- *    of a role field — whatever its SHAPE — closes that door. Set
+ *    has no role scheme at all (the collection declares no `role`/`roles` field and
+ *    the user carries none), so legit admins aren't locked out of a default Payload
+ *    users collection. A DECLARED role field — empty or not, whatever its SHAPE —
+ *    closes that door. Set
  *    `SEO_REQUIRE_ADMIN_ROLE=1` to require an explicit `admin` role/roles entry
  *    even on a role-less setup.
  *
@@ -41,13 +44,31 @@ function adminUserCollections(req: any): string[] {
 }
 
 /**
+ * Evaluate the `access.admin` of the user's own collection. Absent → no extra
+ * restriction. A function that throws denies, and says why in the log.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function passesAccessAdmin(req: any, slug: string): Promise<boolean> {
+  const accessAdmin = req?.payload?.collections?.[slug]?.config?.access?.admin
+  if (typeof accessAdmin !== 'function') return true
+  try {
+    return Boolean(await accessAdmin({ req }))
+  } catch (error) {
+    req?.payload?.logger?.error?.(
+      `[seo] access.admin of \`${slug}\` threw, access denied: ${error instanceof Error ? error.message : 'unknown'}`,
+    )
+    return false
+  }
+}
+
+/**
  * True when the request carries an admin-panel session.
  *
  * A user authenticated on ANOTHER auth collection (front-office customer,
- * member…) is rejected — that is the whole point of this helper.
+ * member…) is rejected, and so is one the collection's `access.admin` refuses.
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function isSeoPanelUser(req: any): boolean {
+export async function isSeoPanelUser(req: any): Promise<boolean> {
   const user = req?.user
   if (!user) return false
   const userCollection = typeof user.collection === 'string' ? user.collection : undefined
@@ -55,8 +76,8 @@ export function isSeoPanelUser(req: any): boolean {
   if (!userCollection) return true
   const allowed = adminUserCollections(req)
   // Unknown admin collection → same fallback; we can't prove the user is foreign.
-  if (allowed.length === 0) return true
-  return allowed.includes(userCollection)
+  if (allowed.length > 0 && !allowed.includes(userCollection)) return false
+  return passesAccessAdmin(req, userCollection)
 }
 
 /** The role value that grants SEO-admin rights. */
@@ -111,12 +132,24 @@ function hasRoleScheme(user: any): boolean {
   )
 }
 
+/** True when the user's collection declares a `role` or `roles` field. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function declaresRoleField(req: any): boolean {
+  const slug = req?.user?.collection ?? req?.payload?.config?.admin?.user
+  const fields = req?.payload?.collections?.[slug]?.config?.flattenedFields
+  return (
+    Array.isArray(fields) &&
+    fields.some((field: { name?: string }) => field.name === 'role' || field.name === 'roles')
+  )
+}
+
 /**
- * Role gate. Prefer `isSeoAdminRequest(req)`: this one only sees the user object
- * and therefore cannot tell which auth collection it came from.
+ * Role gate. Prefer `isSeoAdminRequest(req)`: this one only sees the user object,
+ * so it can tell neither which auth collection it came from nor, unless told,
+ * whether that collection declares a role field.
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function isSeoAdmin(user: any): boolean {
+export function isSeoAdmin(user: any, roleDeclared = false): boolean {
   if (!user) return false
   const names = new Set<string>()
   collectRoleNames(user.role, names)
@@ -126,7 +159,7 @@ export function isSeoAdmin(user: any): boolean {
   if (process.env.SEO_REQUIRE_ADMIN_ROLE === '1') return false
   // No role scheme at all (default Payload users collection) → any authenticated
   // admin-panel user is privileged; otherwise legit admins get locked out.
-  return !hasRoleScheme(user)
+  return !roleDeclared && !hasRoleScheme(user)
 }
 
 /**
@@ -148,10 +181,10 @@ const warnedOpaqueRoles = new Set<string>()
 
 /** Full admin gate: admin-panel session AND admin role. Use this in endpoints. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function isSeoAdminRequest(req: any): boolean {
-  if (!isSeoPanelUser(req)) return false
+export async function isSeoAdminRequest(req: any): Promise<boolean> {
+  if (!(await isSeoPanelUser(req))) return false
   const user = req?.user
-  if (isSeoAdmin(user)) return true
+  if (isSeoAdmin(user, declaresRoleField(req))) return true
   if (hasOpaqueRole(user)) {
     const slug = typeof user?.collection === 'string' ? user.collection : 'unknown'
     if (!warnedOpaqueRoles.has(slug)) {

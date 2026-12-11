@@ -35,9 +35,13 @@ function analyzeDoc(doc: any, collection: string, seoConfig?: SeoConfig) {
   // recursive Lexical walks per block and only matter for single-doc analysis (sidebar).
   // Disabling them here keeps SEO scores identical while cutting per-doc CPU/memory on the
   // site-wide audit (low-memory hosts).
+  // A host that gives one of them a weight makes it count, so it then runs.
+  const nonScoring = (['geo', 'eeat', 'hreflang'] as const).filter(
+    (group) => !seoConfig?.overrideWeights?.[group],
+  )
   const analysis = analyzeSeo(seoInput, {
     ...seoConfig,
-    disabledRules: [...(seoConfig?.disabledRules ?? []), 'geo', 'eeat', 'hreflang'],
+    disabledRules: [...(seoConfig?.disabledRules ?? []), ...nonScoring],
   })
 
   // Extract enriched data for the dashboard using the shared helper
@@ -456,7 +460,7 @@ export function createAuditHandler(
 ): PayloadHandler {
   return async (req) => {
     try {
-      if (!isSeoPanelUser(req)) {
+      if (!(await isSeoPanelUser(req))) {
         return Response.json({ error: 'Unauthorized' }, { status: 401 })
       }
 
@@ -488,7 +492,7 @@ export function createAuditHandler(
       let refreshThrottled = false
       if (noCache && !auditBuildsInFlight.has(cacheKey)) {
         const last = lastAuditBuildAt.get(cacheKey) ?? 0
-        if (!isSeoAdminRequest(req)) {
+        if (!(await isSeoAdminRequest(req))) {
           refreshThrottled = true
         } else if (Date.now() - last < minRefreshIntervalMs()) {
           refreshThrottled = true

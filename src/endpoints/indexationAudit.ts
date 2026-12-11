@@ -394,7 +394,7 @@ export function createIndexationAuditHandler(
 ): PayloadHandler {
   return async (req) => {
     try {
-      if (!isSeoPanelUser(req)) {
+      if (!(await isSeoPanelUser(req))) {
         return Response.json({ error: 'Unauthorized' }, { status: 401 })
       }
 
@@ -437,6 +437,8 @@ export function createIndexationAuditHandler(
 
       // Yield to the event loop periodically so a large corpus never blocks the
       // server (analyzeSeo runs 50+ checks per doc). Mirrors the audit endpoint.
+      const maxDocs = Number(process.env.SEO_FETCH_MAX_DOCS) || 5000
+      let truncated = false
       let processed = 0
       const maybeYield = async (): Promise<void> => {
         if (++processed % 50 === 0) await new Promise((resolve) => setImmediate(resolve))
@@ -455,11 +457,20 @@ export function createIndexationAuditHandler(
               overrideAccess: true,
             })
             for (const doc of result.docs) {
-              if (ignoredSlugs.includes(doc.slug as string)) continue
+              // Every document read counts, ignored ones included: the cap bounds the work.
+              if (processed >= maxDocs) {
+                truncated = true
+                hasMore = false
+                break
+              }
+              if (ignoredSlugs.includes(doc.slug as string)) {
+                processed++
+                continue
+              }
               inspect(doc, collectionSlug)
               await maybeYield()
             }
-            hasMore = result.hasNextPage
+            hasMore = hasMore && !truncated && result.hasNextPage
             page++
           }
         } catch {
@@ -497,6 +508,7 @@ export function createIndexationAuditHandler(
             canonicalIssueCount,
             // Additive (backwards-compatible) fields:
             totalDocs: allRecords.length,
+            truncated,
             overallSeverity: hygiene.overallSeverity,
           },
           hygiene,

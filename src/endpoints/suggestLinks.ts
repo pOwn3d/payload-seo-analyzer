@@ -3,7 +3,7 @@
  * Analyzes page content and suggests relevant internal links from other pages.
  *
  * The editor polls this while typing, so the corpus it matches against is built
- * once and cached (`suggest-links-index:<locale>`, invalidated on every save via
+ * once and cached (`suggest-links-index:<locale>`, invalidated when published content changes, via
  * CACHE_BASES) and read with a field projection — only title, slug and
  * focusKeyword are needed, not the whole Lexical tree of every document.
  * The endpoint itself is registered behind the shared rate limiter.
@@ -41,13 +41,13 @@ interface IndexEntry {
   slugParts: string[]
 }
 
-/** Cache base — must stay in sync with CACHE_BASES in hooks/trackSeoScore.ts. */
+/** Cache base — must stay in sync with CACHE_BASES in helpers/contentCaches.ts. */
 export const SUGGEST_LINKS_CACHE_BASE = 'suggest-links-index'
 
 export function createSuggestLinksHandler(collections: string[], globals: string[] = []): PayloadHandler {
   return async (req) => {
     try {
-      if (!isSeoPanelUser(req)) {
+      if (!(await isSeoPanelUser(req))) {
         return Response.json({ error: 'Unauthorized' }, { status: 401 })
       }
 

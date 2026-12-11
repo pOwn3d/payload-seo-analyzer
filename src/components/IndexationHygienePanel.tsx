@@ -33,7 +33,7 @@ interface DuplicatedBlock {
   groups: Array<{ canonical: string; count: number; docs: DocRef[] }>
 }
 interface HygieneResponse {
-  summary?: { totalDocs?: number; totalFlagged?: number; overallSeverity?: Severity }
+  summary?: { totalDocs?: number; totalFlagged?: number; overallSeverity?: Severity; truncated?: boolean }
   hygiene?: {
     totalDocs: number
     overallSeverity: Severity
@@ -55,6 +55,7 @@ const S = {
     clean: 'Indexation saine — aucun problème détecté. 🎉',
     refresh: 'Rafraîchir',
     docs: 'documents analysés',
+    truncated: 'analyse partielle : plafond SEO_FETCH_MAX_DOCS atteint',
     noindex: 'En noindex',
     massNoindex: 'noindex de masse',
     dupCanonical: 'Canonical dupliqués',
@@ -73,6 +74,7 @@ const S = {
     clean: 'Healthy indexation — no issues found. 🎉',
     refresh: 'Refresh',
     docs: 'documents analyzed',
+    truncated: 'partial audit: SEO_FETCH_MAX_DOCS cap reached',
     noindex: 'Noindexed',
     massNoindex: 'mass noindex',
     dupCanonical: 'Duplicated canonicals',
@@ -200,6 +202,7 @@ export function IndexationHygienePanel({ locale }: { locale: 'fr' | 'en' }) {
           </div>
           <div style={{ fontSize: 11, color: C.sub, marginBottom: 8 }}>
             {h.totalDocs} {s.docs}
+            {data?.summary?.truncated ? ` · ${s.truncated}` : ''}
             {h.noindex?.massNoindex ? ` · ${s.massNoindex} (${Math.round((h.noindex.pct ?? 0) * 100)}%)` : ''}
           </div>
 

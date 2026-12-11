@@ -1,7 +1,10 @@
 'use client'
 
 import React, { useCallback, useEffect, useState } from 'react'
-import { useSeoFeature } from '../hooks/useSeoLocale.js'
+import { useDashboardT, useSeoFeature } from '../hooks/useSeoLocale.js'
+import { applyDocFields } from './applyDocFields.js'
+import type { AiFailureReason } from '../helpers/aiModel.js'
+import { aiFailureLabel } from '../dashboard-i18n.js'
 
 const C = {
   text: 'var(--theme-text, #1a1a1a)',
@@ -70,11 +73,14 @@ interface RowState {
   busy?: boolean
   suggestion?: { metaTitle: string; metaDescription: string; focusKeyword: string; current: { focusKeyword: string } }
   applied?: boolean
+  aiFailure?: AiFailureReason
+  savedAsDraft?: boolean
   error?: string
 }
 
 export function CtrOpportunitiesPanel({ locale }: { locale: 'fr' | 'en' }) {
   const gscEnabled = useSeoFeature('gscApi')
+  const t = useDashboardT()
   const s = S[locale] ?? S.fr
   const [opps, setOpps] = useState<Opportunity[] | null>(null)
   const [loading, setLoading] = useState(true)
@@ -133,7 +139,7 @@ export function CtrOpportunitiesPanel({ locale }: { locale: 'fr' | 'en' }) {
         setRow(o.url, { busy: false, error: json.code === 'no_api_key' ? s.noKey : json.error || `Error ${res.status}` })
         return
       }
-      setRow(o.url, { busy: false, suggestion: { ...json.suggestions, current: json.current } })
+      setRow(o.url, { busy: false, aiFailure: json.aiFailure, suggestion: { ...json.suggestions, current: json.current } })
     } catch (e) {
       setRow(o.url, { busy: false, error: e instanceof Error ? e.message : 'Network error' })
     }
@@ -145,19 +151,17 @@ export function CtrOpportunitiesPanel({ locale }: { locale: 'fr' | 'en' }) {
     setRow(o.url, { busy: true, error: undefined })
     const patch: Record<string, unknown> = {}
     if (rs.suggestion.metaTitle || rs.suggestion.metaDescription) {
-      patch.meta = { title: rs.suggestion.metaTitle, description: rs.suggestion.metaDescription }
+      patch.meta = {
+        ...(rs.suggestion.metaTitle && { title: rs.suggestion.metaTitle }),
+        ...(rs.suggestion.metaDescription && { description: rs.suggestion.metaDescription }),
+      }
     }
     if (rs.suggestion.focusKeyword && rs.suggestion.focusKeyword !== rs.suggestion.current?.focusKeyword) {
       patch.focusKeyword = rs.suggestion.focusKeyword
     }
     try {
-      await fetch(`/api/${o.doc.collection}/${o.doc.id}`, {
-        method: 'PATCH',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(patch),
-      })
-      setRow(o.url, { busy: false, applied: true })
+      const { savedAsDraft } = await applyDocFields(o.doc.collection, o.doc.id, patch)
+      setRow(o.url, { busy: false, applied: true, savedAsDraft })
     } catch (e) {
       setRow(o.url, { busy: false, error: e instanceof Error ? e.message : 'Network error' })
     }
@@ -211,7 +215,9 @@ export function CtrOpportunitiesPanel({ locale }: { locale: 'fr' | 'en' }) {
                       <td style={{ padding: '6px 8px', textAlign: 'right', fontWeight: 700, color: C.amber }}>+{o.potentialClicks}</td>
                       <td style={{ padding: '6px 8px', textAlign: 'right' }}>
                         {rs.applied ? (
-                          <span style={{ fontSize: 11, fontWeight: 700, color: C.green }}>{s.applied}</span>
+                          <span style={{ fontSize: 11, fontWeight: 700, color: rs.savedAsDraft ? C.amber : C.green }}>
+                            {rs.savedAsDraft ? t.seoView.savedAsDraftNote : s.applied}
+                          </span>
                         ) : o.doc ? (
                           rs.suggestion ? (
                             <button type="button" onClick={() => void apply(o)} disabled={rs.busy} style={btn(C.green)}>{rs.busy ? s.optimizing : s.apply}</button>
@@ -226,6 +232,11 @@ export function CtrOpportunitiesPanel({ locale }: { locale: 'fr' | 'en' }) {
                     {rs.suggestion && !rs.applied && (
                       <tr style={{ color: C.text }}>
                         <td colSpan={5} style={{ padding: '0 8px 8px 8px' }}>
+                          {rs.aiFailure && (
+                            <div role="alert" style={{ fontSize: 11, fontWeight: 700, color: C.red }}>
+                              {aiFailureLabel(t, rs.aiFailure)} — {t.seoAnalyzer.heuristicFallbackNote}
+                            </div>
+                          )}
                           <div style={{ fontSize: 11, color: C.green, fontWeight: 600 }}>{rs.suggestion.metaTitle}</div>
                           <div style={{ fontSize: 11, color: C.sub }}>{rs.suggestion.metaDescription}</div>
                         </td>

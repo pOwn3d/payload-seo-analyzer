@@ -1,8 +1,8 @@
 /**
  * Simple in-memory cache for SEO plugin endpoints.
  * Caches expensive computations (audit, sitemap-audit, link-graph, etc.)
- * with a configurable TTL. Cache is invalidated when documents are saved
- * (via the afterChange hook in the plugin).
+ * with a configurable TTL. Cache is invalidated when published content changes
+ * (see hooks/invalidateCaches.ts).
  */
 
 interface CacheEntry<T> {
@@ -25,6 +25,9 @@ class SeoCache {
    * scores once content has changed.
    */
   private _lastInvalidatedAt = 0
+  /** Bumped by every invalidation: a result built across one is stale. */
+  private generation = 0
+  private building = new Map<string, Promise<unknown>>()
 
   constructor(ttl = DEFAULT_TTL, maxEntries = DEFAULT_MAX_ENTRIES) {
     this.ttl = ttl
@@ -61,16 +64,40 @@ class SeoCache {
     }
   }
 
+  /**
+   * The cached value of `key`, else the result of `build`, run once however many
+   * callers ask meanwhile. A failure is not kept, nor is a result overtaken by an
+   * invalidation. `fresh` skips the stored value.
+   */
+  getOrBuild<T>(key: string, build: () => Promise<T>, fresh = false): Promise<T> {
+    const cached = fresh ? null : this.get<T>(key)
+    if (cached !== null) return Promise.resolve(cached)
+
+    const generation = this.generation
+    const flight = `${generation}:${key}`
+    const running = this.building.get(flight) as Promise<T> | undefined
+    if (running) return running
+
+    const started = build()
+      .then((data) => {
+        if (generation === this.generation) this.set(key, data)
+        return data
+      })
+      .finally(() => this.building.delete(flight))
+    this.building.set(flight, started)
+    return started
+  }
+
   /** Invalidate all cached entries (called after document save) */
   invalidate(): void {
     this.store.clear()
-    this._lastInvalidatedAt = Date.now()
+    this.markInvalidated()
   }
 
   /** Invalidate a specific key */
   invalidateKey(key: string): void {
     this.store.delete(key)
-    this._lastInvalidatedAt = Date.now()
+    this.markInvalidated()
   }
 
   /**
@@ -85,7 +112,12 @@ class SeoCache {
         this.store.delete(key)
       }
     }
+    this.markInvalidated()
+  }
+
+  private markInvalidated(): void {
     this._lastInvalidatedAt = Date.now()
+    this.generation++
   }
 
   /** Get cache stats for debugging */

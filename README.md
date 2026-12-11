@@ -31,6 +31,7 @@ and IndexNow are opt-in and use your own credentials.
 - [Requirements](#requirements)
 - [Uninstall](#uninstall)
 - [Database and updates](#database-and-updates)
+- [Migration to 5.0](#migration-to-50)
 - [Migration to 4.0](#migration-to-40)
 - [Migration to 3.0](#migration-to-30)
 - [Migration to 2.0](#migration-to-20)
@@ -104,6 +105,32 @@ pnpm dev
 
 Open `/admin/seo` for the dashboard, or edit any page or post to see the score in the sidebar.
 
+### Serve the public files at the root of your site
+
+The sitemaps, `robots.txt`, `llms.txt` and the IndexNow key are Payload endpoints, so they live under
+`/api/seo-plugin/`. Search engines look for them at the root: add the rewrites to your `next.config`.
+
+```js
+const nextConfig = {
+  async rewrites() {
+    return [
+      'robots.txt',
+      'sitemap.xml',
+      'sitemap-news.xml',
+      'sitemap-images.xml',
+      'sitemap-video.xml',
+      'llms.txt',
+      'indexnow-key.txt',
+    ].map((file) => ({ source: `/${file}`, destination: `/api/seo-plugin/${file}` }))
+  },
+}
+```
+
+A file of the same name in `public/` or an `app/robots.ts` / `app/sitemap.ts` route wins over a
+rewrite: remove it, or keep it and drop that line. Use your `endpointBasePath` if you changed it. Set
+`siteUrl` (or `NEXT_PUBLIC_SERVER_URL`), otherwise these files list relative URLs. When the database
+cannot be read they answer `503` without caching, rather than an empty list.
+
 ### Frontend metadata and JSON-LD
 
 The same URL rules the sitemap uses are exported as pure functions, safe to call from a Server Component
@@ -148,6 +175,7 @@ Every field of `SeoPluginConfig`. All are optional.
 | `locale` | `'fr' \| 'en'` | `'fr'` | Language of the analysis (readability, stop words, check messages), in the editor sidebar and on the dashboard alike. The plugin's own interface follows the Payload admin language instead. |
 | `localeMapping` | `Record<string, 'fr' \| 'en'>` | — | Maps your Payload locale codes onto the analysis locale. |
 | `collectionRoutes` | `Record<string, string>` | `{ posts: 'posts' }` | Public route prefix per collection, used by every URL the plugin generates. Set `{ posts: '' }` if posts are served flat at `/<slug>`. |
+| `indexNowKeyLocation` | `string` | `/indexnow-key.txt` | Public path or URL of the IndexNow key file. Only pages under its folder can be submitted. |
 | `knownRoutes` | `string[]` | `[]` | Dynamic routes with no matching document slug, so they are not reported as broken links or orphans. |
 | `features` | `SeoFeatures` | see below | Per-feature on/off switches. |
 | `disabledRules` | `RuleGroup[]` | `[]` | Rule groups to skip entirely. |
@@ -157,7 +185,7 @@ Every field of `SeoPluginConfig`. All are optional.
 | `endpointBasePath` | `string` | `'/seo-plugin'` | Path prefix for the REST endpoints, under `/api`. **Keep the default if you use the admin views or the editor sidebar:** apart from the meta fields' generate buttons, they still call `/api/seo-plugin`. |
 | `addDashboardView` | `boolean` | `true` | Set `false` to register no admin view at all. |
 | `addSitemapAuditView` | `boolean` | `true` | Set `false` to drop only `/admin/sitemap-audit`. |
-| `trackScoreHistory` | `boolean` | `true` | Adds `seo-score-history` plus the `afterChange` hook that feeds it. |
+| `trackScoreHistory` | `boolean` | `true` | Adds `seo-score-history` plus the `afterChange` hook that feeds it: one row per published document and per hour, holding the latest state. |
 | `redirectsCollection` | `string` | `'seo-redirects'` | Slug of the redirects collection; an existing collection with that slug is reused. |
 | `allowExternalRedirects` | `boolean` | `false` | Allow redirect destinations on another origin (absolute `http(s)` URLs). Off by default: an off-site 301 served from your own path carries your domain's authority. Redirects created before you upgraded stay editable — the gate only refuses a destination that *changes*. |
 | `uploadsCollection` | `string` | `'media'` | Upload collection used by `meta.image` and the AI alt-text endpoints. |
@@ -175,8 +203,10 @@ Every field of `SeoPluginConfig`. All are optional.
 | `retentionDays` | `Partial<Record<'seo-rank-history' \| 'seo-score-history' \| 'seo-performance' \| 'seo-logs', number>>` | — | Days of history to keep, per time-series collection. Opt-in: without it nothing is ever deleted. See [Retention](#retention). |
 
 `thresholds` accepts `titleLengthMin`, `titleLengthMax`, `metaDescLengthMin`, `metaDescLengthMax`,
-`minWordsGeneric`, `minWordsPost`, `keywordDensityMin`, `keywordDensityMax`, `fleschScorePass` and
-`slugMaxLength`.
+`minWordsGeneric`, `minWordsPost`, `keywordDensityMax`, `fleschScorePass` (default 40 in French, 60 in
+English) and `slugMaxLength`. `keywordDensityMin` is still accepted but has no effect: a low density
+is never penalised. The values saved in the SEO settings override these, and the dashboard, the editor
+sidebar, the meta field counters and the previews all use the same merged result.
 
 ```ts
 seoAnalyzerPlugin({
@@ -190,7 +220,7 @@ seoAnalyzerPlugin({
 ### Retention
 
 The four time-series collections are append-only: `seo-rank-history` gains a row per tracked query
-per day, `seo-score-history` one per document per save, `seo-performance` one per imported Search
+per day, `seo-score-history` up to one per published document per hour, `seo-performance` one per imported Search
 Console row, and `seo-logs` one per distinct 404 URL. Nothing trims them, so on a long-lived site
 they grow without bound. That is a database-size problem, not a privacy one — the only
 visitor-derived values are `referrer` and `userAgent` on `seo-logs`, and no IP address is stored
@@ -263,13 +293,14 @@ analyzer sidebar, the `validate` endpoint and the meta fields are always active.
 |---|---|---|
 | `NEXT_PUBLIC_SERVER_URL` | — | Fallback base URL when `siteUrl` is not set (`PAYLOAD_PUBLIC_SERVER_URL` is tried next). |
 | `ANTHROPIC_API_KEY` | — | Enables the AI assists; without it they fall back to heuristics or return an error. |
-| `SEO_AI_MODEL` | `claude-sonnet-4-6` | Model used by `/ai-optimize`, `/ai-optimize-bulk`, `/ai-content-brief` and `/ai-alt-text`. `/ai-rewrite` is pinned to Haiku and `/ai-generate` is purely heuristic, so neither reads it. |
+| `SEO_AI_MODEL` | `claude-sonnet-5-5` | Model used by `/ai-optimize`, `/ai-optimize-bulk`, `/ai-rewrite`, `/ai-content-brief` and `/ai-alt-text`. `/ai-generate` is purely heuristic and does not read it. A cut-off, declined or unreadable answer is never written: see [AI answers](#ai-answers). |
+| `SEO_AI_DAILY_LIMIT` | `500` | AI requests per day and per server process; `0` turns them off. |
 | `SEO_MEDIA_ORIGIN` | — | Extra origin the AI alt-text endpoint may fetch images from, alongside `siteUrl`. |
 | `SEO_REQUIRE_ADMIN_ROLE` | — | `1` disables the fail-open in `isSeoAdmin`, requiring an explicit `admin` role. |
 | `SEO_ADMIN_USER_COLLECTIONS` | `config.admin.user` | Comma-separated collection slugs accepted as admin-panel users. Only needed if several collections may reach the panel. |
 | `SEO_AUDIT_MIN_REFRESH_MS` | `300000` | Minimum delay between two manual (`?nocache=1`) rebuilds of the site-wide audit. |
-| `SEO_STRICT_READ_ACCESS` | — | `1` makes single-document reads honour the caller's collection and field-level ACL. |
-| `SEO_FETCH_MAX_DOCS` | `5000` | Cap on documents loaded by site-wide helpers. |
+| `SEO_STRICT_READ_ACCESS` | — | `1` makes single-document reads honour the caller's collection and field-level ACL (`validate`, `generate`, `breadcrumb`, `schema-generator`, `ai-rewrite`, `ai-optimize`, `ai-optimize-bulk`, `ai-content-brief`, `content-grade`). Site-wide analyses are not affected. |
+| `SEO_FETCH_MAX_DOCS` | `5000` | Cap on documents loaded by site-wide helpers. `llms.txt` stops at 1000 unless you set it. |
 | `SEO_AUDIT_MAX_DOCS` | `1500` | Cap on documents included in one site-wide audit. |
 | `SEO_AUDIT_BATCH_SIZE` | `10` | Documents analysed per audit batch (capped at 100). |
 | `SEO_AUDIT_BATCH_DELAY_MS` | `100` | Pause between audit batches (capped at 5000). |
@@ -282,7 +313,7 @@ analyzer sidebar, the `validate` endpoint and the meta fields are always active.
 | `SEO_SITEMAP_MAX_DOCS` | `5000` | Document cap for the news/image/video sitemaps. Counts every document **read**, filtered ones included. |
 | `SEO_LOGS_MAX_ROWS` | `5000` | Ceiling on the rows `POST /seo-logs` may create. Past it, known URLs keep incrementing but no new path is recorded. |
 | `SEO_LLMS_TXT` | — | `1` enables `/llms.txt`; it returns 404 otherwise. |
-| `SEO_INDEXNOW_KEY` | — | IndexNow key, served at `/indexnow-key.txt`. Required by the `indexNow` feature. |
+| `SEO_INDEXNOW_KEY` | — | IndexNow key, served at `/api/seo-plugin/indexnow-key.txt` (rewrite it to the root). Required by the `indexNow` feature. |
 | `GSC_OAUTH_CLIENT_ID` / `GSC_OAUTH_CLIENT_SECRET` | — | Google Cloud OAuth client for the `gscApi` feature. |
 | `SEO_GSC_ENCRYPTION_KEY` | — | 32-byte key encrypting the stored GSC tokens (AES-256-GCM). Strongly recommended. |
 | `GOOGLE_PAGESPEED_API_KEY` / `PAGESPEED_API_KEY` | — | PageSpeed Insights key for Core Web Vitals; raises the quota. |
@@ -292,18 +323,32 @@ analyzer sidebar, the `validate` endpoint and the meta fields are always active.
 | `SEO_ALERT_WINDOW_HOURS` | `24` | Look-back window for the digest. |
 | `SEO_ALERT_INTERVAL_HOURS` | `24` | How often the scheduler runs (minimum 1). |
 
+### AI answers
+
+An answer that is cut off, declined or unreadable is not used. `/ai-optimize` and `/ai-rewrite` then
+return heuristic values flagged with `aiFailure` (`truncated`, `refusal`, `invalid` or `error`) for a
+person to review; `/ai-optimize-bulk` leaves the page as it is and counts it in `aiFailedCount`;
+`/ai-alt-text` and `/ai-content-brief` answer `502` with the same value in `code`. Calls send no
+`thinking` or `effort` setting, so any model can be named in `SEO_AI_MODEL`; the reasoning a model
+does before answering is billed as output tokens.
+
 ## API Endpoints
 
 All paths are relative to `/api/seo-plugin` (change the prefix with `endpointBasePath`, for API-only use — see [Plugin options](#plugin-options)). "Authenticated"
 means a logged-in **admin-panel** user — a session on another auth collection (front-office customers,
 members, subscribers) does **not** qualify, even though Payload populates `req.user` for it on every
 route. The panel collection is `config.admin.user`; widen it with `SEO_ADMIN_USER_COLLECTIONS` if
-several collections may reach the panel. "SEO admin" adds a role check on top — a user with
+several collections may reach the panel. The collection's `access.admin` is evaluated too, as Payload
+does for its own panel, so accounts it refuses are refused here. "SEO admin" adds a role check on top — a user with
 `role: 'admin'` or an `admin` entry in `roles` — including when the host models roles as a
 single-value select or as a relationship the plugin can read a name from. It falls back to any
-admin-panel user only when the users collection declares **no** `role`/`roles` field at all; a field
-that exists but holds an unreadable value (an unpopulated relationship id) denies rather than
-promotes, and the plugin logs why. Set `SEO_REQUIRE_ADMIN_ROLE=1` to remove the fallback entirely.
+admin-panel user only when the users collection declares **no** `role`/`roles` field at all; a declared
+field left empty, or holding an unreadable value (an unpopulated relationship id), denies rather than
+promotes (the plugin logs why for an unreadable one). Set `SEO_REQUIRE_ADMIN_ROLE=1` to remove the fallback entirely.
+
+**Do not list in `collections` a collection whose `read` access is restricted to some users.** The
+site-wide analyses (audit, sitemap audit, link graph, …) read every document of the listed collections,
+whoever asks.
 
 The plugin's **admin views** (`/admin/seo`, `/admin/redirects`, …) apply the same panel-session rule.
 Registering a custom view takes its route out of Payload's own `canAccessAdmin` redirect, so the
@@ -318,16 +363,24 @@ config, since Payload exposes a REST API for every collection.
 | Method | Path | Access | Purpose |
 |---|---|---|---|
 | `GET` `POST` | `/validate` | Authenticated | Full analysis of one document or global. |
+| `GET` | `/analysis-config` | Authenticated | Disabled rules, weights, thresholds and site URL the editor scores with. |
 | `GET` | `/check-keyword` | Authenticated | Whether a focus keyword is already used elsewhere. |
 | `POST` | `/generate` | Authenticated | Runs your `generateTitle` / `generateDescription` / `generateImage` / `generateURL`. |
 | `POST` | `/suggest-links` | Authenticated | Internal-link suggestions; rate limited to 120/min, index cached 15 min. |
 | `GET` | `/breadcrumb` | Authenticated | Breadcrumb trail for a document. |
+| `PATCH` | `/apply-fields` | Authenticated, then the collection's own `update` access | The dashboard's edits (meta title and description, focus keyword, cornerstone, last-reviewed date). Writes only the fields sent. |
 | `GET` | `/health` | SEO admin | Module health and observability. |
 | `GET` | `/robots.txt` | Public | Generated `robots.txt`. |
 | `POST` | `/robots.txt` | SEO admin | Saves custom robots rules into `seo-settings`. |
 | `GET` | `/sitemap.xml` | Public | Main sitemap. |
-| `GET` | `/sitemap-news.xml` `/sitemap-images.xml` `/sitemap-video.xml` | Public | Specialised sitemaps. |
+| `GET` | `/sitemap-news.xml` `/sitemap-images.xml` `/sitemap-video.xml` | Public | Specialised sitemaps. Images and videos are those an anonymous visitor can read. |
 | `GET` | `/llms.txt` | Public | AI-discoverability file; 404 unless `SEO_LLMS_TXT=1`. |
+
+**Drafts and locales.** What the plugin writes to your documents (`/apply-fields`, `/ai-optimize-bulk`,
+`/ai-alt-text`) never publishes or unpublishes anything: when the latest version of a document is a draft,
+the values are saved in that draft and go online with your next publish. Writes go to the `?locale=` of the
+request, or the default locale. "Mark reviewed" needs a `contentLastReviewed` field on your collection; the
+plugin does not create it.
 
 ### Feature-gated
 
@@ -400,7 +453,13 @@ Created by the plugin, only when the matching feature is on.
 | `seo-performance` | Imported Search Console rows | Authenticated | Authenticated | `performance` |
 | `seo-logs` | 404 tracking | Authenticated | SEO admin | `seoLogs` |
 | `seo-gsc-auth` | OAuth tokens, encrypted at rest and never readable through the API | Authenticated | SEO admin | `gscApi` |
-| `seo-rank-history` | Daily rank snapshots from GSC | Authenticated | `role: 'admin'` | `gscApi` |
+| `seo-rank-history` | Daily rank snapshots from GSC | Authenticated | SEO admin | `gscApi` |
+
+**Automatic redirects.** With the `redirects` feature, publishing a slug change adds a 301 from the old
+public path to the new one (built with `collectionRoutes`). Rules leaving the new path are removed and
+rules ending on the old one are re-pointed, so no loop or chain builds up. Drafts and autosaves add
+nothing, and neither does renaming a document that is offline: add that rule in the redirect manager if
+the old URL was indexed.
 
 If a collection with the `redirectsCollection` slug already exists in your config, the plugin uses yours
 instead of creating its own.
@@ -444,24 +503,32 @@ for you. Two fields exist only here, so they are reachable only by calling `anal
 
 | Dependency | Range | Required |
 |---|---|---|
-| `payload` | `^3.0.0` | Yes |
-| `next` | `^15.2.0 \|\| ^16.0.0` | Optional peer (needed by the admin components) |
-| `react` | `^18.0.0 \|\| ^19.0.0` | Optional peer |
-| `@payloadcms/next` | `^3.0.0` | Optional peer |
-| `@payloadcms/ui` | `^3.0.0` | Optional peer |
+| `payload` | `>=3.79.1 <4.0.0` | Yes |
+| `next` | `>=15.2.9 <15.3.0 \|\| >=15.3.9 <15.4.0 \|\| >=15.4.11 <15.5.0 \|\| >=16.2.0 <17.0.0` | Optional peer (needed by the admin components) |
+| `react` | `^19.0.1 \|\| ^19.1.2 \|\| ^19.2.1` | Optional peer |
+| `@payloadcms/next` | `>=3.79.1 <4.0.0` | Optional peer |
+| `@payloadcms/ui` | `>=3.79.1 <4.0.0` | Optional peer |
 | Node.js | `^20.19.0 \|\| >=22.12.0` | Yes (`engines`) |
 
-Node 18 is not supported from 2.0.0 on. CI runs the suite on Node 20 and 22.
+These are the outer bounds: each Payload release narrows them further, and its own peer ranges and
+`engines` apply (Payload 3.92 dropped Node 20; Payload 3.94 needs Node 22.23.5, 24.22.3 or 26.13.1
+at least, and Next.js 16.4.5 or later on the 16 line). Use a Next.js release without known security
+advisories, whatever the range accepts. CI runs the suite on Node 22 and 24, on the newest
+versions and on the lowest ones above.
 
 ## Uninstall
 
 ```bash
-npx seo-analyzer-uninstall
+npx seo-analyzer-uninstall           # dry run: lists what to remove, changes nothing
+npx seo-analyzer-uninstall --write   # removes the package and regenerates the import map
 ```
 
-The script runs three steps: it removes the package's imports and `seoAnalyzerPlugin(...)` calls from
-your source files, runs the removal command for your package manager, then regenerates the import map.
-It exits with code `1` and lists the failing commands if either of the last two did not complete.
+The script **never edits your source files**. It lists, with file and line, everything that still refers
+to the package — imports, component paths, and the lines using what they import — so you can remove it by
+hand. `--write` keeps the package as long as your code imports it. Once it no longer does, it runs the
+removal command of your package manager, then `<package manager> run generate:importmap` (your
+`package.json` needs that script, as Payload's templates have). It exits with code `1` when the package
+was kept or a command failed.
 
 **It never touches your database**, and it prints what is left behind:
 
@@ -508,8 +575,26 @@ If the collection already carries a `meta` group — from `@payloadcms/plugin-se
 the plugin detects it, logs a warning and skips the group instead of adding a second one. Set
 `autoCreateMetaFields: false` to skip it unconditionally.
 
-These two field definitions are byte-identical to their 1.19.0 versions, so no upgrade of this plugin
-has ever owed you a migration by itself.
+These fields create the same columns as in 1.19.0, so no upgrade of this plugin has ever owed you a
+migration by itself.
+
+## Migration to 5.0
+
+**No schema change.** Do not generate a migration for it.
+
+The full account is in [CHANGELOG.md](CHANGELOG.md). Before upgrading:
+
+1. **Narrower [requirements](#requirements).** React 18 and the Next.js releases that Payload already
+   refused are no longer declared as supported.
+2. **Give the `admin` value to your SEO administrators** if your users collection declares a `role` or
+   `roles` field: an empty field no longer counts. The collection's `access.admin` is now evaluated too.
+3. **Add the panel's origin to `csrf`** if it is not served from the same origin as the API (see
+   [Security](#security)).
+4. **IndexNow users: add the `indexnow-key.txt`
+   [rewrite](#serve-the-public-files-at-the-root-of-your-site).** Submissions now announce the key at
+   the root.
+5. **Image and video sitemaps list only publicly readable media.** Give public read access to the
+   collections that must appear in them.
 
 ## Migration to 4.0
 
@@ -590,7 +675,7 @@ Characteristics, not benchmarks — the numbers depend on your content volume an
 | Site-wide audit | Built in the background, single-flight per locale, batched and throttled through the `SEO_AUDIT_*` variables. |
 | Very small hosts | Pre-compute the audit in CI with `buildAuditToFile()` and point `auditCacheFile` at the result. |
 | Document loading | Paginated, with a hard cap (`SEO_FETCH_MAX_DOCS`) and an optional field projection. |
-| Caching | LRU-bounded with locale-aware invalidation; Core Web Vitals are cached to protect the PageSpeed quota. |
+| Caching | LRU-bounded, built once for simultaneous requests, emptied when published content changes (publish, unpublish, delete — not drafts or autosaves) or the settings are saved; Core Web Vitals are cached to protect the PageSpeed quota. |
 | Heavy endpoints | Rate limited by user id, with periodic event-loop yielding during long loops. |
 | External APIs | LLM and HTTP calls carry timeouts and retry with backoff. |
 
@@ -625,6 +710,10 @@ against SSRF with a private-IP denylist, DNS-rebinding resolution checks and man
 re-validation. JSON-LD is serialized through `serializeJsonLd`, which escapes the characters
 `JSON.stringify` leaves alone.
 
+The plugin's writes authenticated by the session cookie must come from the site itself. If your admin
+panel is served from another origin than the API, list that origin in `csrf` in your Payload config (or
+make it the `serverURL`), otherwise they answer `403`.
+
 In production, set `SEO_GSC_ENCRYPTION_KEY`, set `SEO_REQUIRE_ADMIN_ROLE=1` if your users collection has
 a role field, and keep a rate limit at your reverse proxy.
 
@@ -636,10 +725,11 @@ Report vulnerabilities to `contact@consilioweb.fr` rather than in a public issue
 2. Run the checks before opening a pull request:
 
 ```bash
-pnpm typecheck && pnpm test && pnpm build
+pnpm typecheck && pnpm build && pnpm test
 ```
 
-The suite is 473 unit tests plus a Playwright harness for the admin views under `e2e/`
+The suite is run by `pnpm test`; the harnesses under `e2e/` mount the plugin in a real Payload
+and in a browser
 (`pnpm test:e2e:ui:setup` once, then `pnpm test:e2e:ui`).
 
 ## Changelog

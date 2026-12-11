@@ -7,6 +7,9 @@
 import type { PayloadHandler } from 'payload'
 import { parseJsonBody } from '../helpers/parseBody.js'
 import { sanitizeRobotsRules } from '../helpers/robotsSafety.js'
+import { resolveSiteUrl } from '../helpers/siteUrl.js'
+import { readSeoSettings, unavailable } from '../helpers/publicReads.js'
+import type { SeoConfig } from '../types.js'
 
 import { isSeoAdminRequest as isAdmin, isSeoPanelUser } from '../helpers/isAdmin.js'
 
@@ -14,18 +17,14 @@ import { isSeoAdminRequest as isAdmin, isSeoPanelUser } from '../helpers/isAdmin
  * GET handler — generates robots.txt dynamically from seo-settings.
  * Public endpoint, no authentication required.
  */
-export function createRobotsHandler(targetCollections: string[]): PayloadHandler {
+export function createRobotsHandler(
+  targetCollections: string[],
+  seoConfig?: SeoConfig,
+): PayloadHandler {
   return async (req) => {
     try {
-      const settings = await req.payload.find({
-        collection: 'seo-settings',
-        limit: 1,
-        overrideAccess: true,
-      })
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const config = settings.docs[0] as Record<string, any> | undefined
-
-      const serverUrl = process.env.NEXT_PUBLIC_SERVER_URL || ''
+      const config = await readSeoSettings(req.payload)
+      const siteUrl = resolveSiteUrl(seoConfig)
 
       let content = `User-agent: *\n`
       content += `Allow: /\n`
@@ -39,7 +38,7 @@ export function createRobotsHandler(targetCollections: string[]): PayloadHandler
       }
 
       // Add sitemap reference
-      content += `\nSitemap: ${serverUrl}/sitemap.xml\n`
+      content += `\nSitemap: ${siteUrl}/sitemap.xml\n`
 
       return new Response(content, {
         headers: { 'Content-Type': 'text/plain' },
@@ -47,10 +46,7 @@ export function createRobotsHandler(targetCollections: string[]): PayloadHandler
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Internal server error'
       req.payload.logger.error(`[seo] robots.txt generation error: ${message}`)
-      return new Response('# Error generating robots.txt\nUser-agent: *\nAllow: /\n', {
-        headers: { 'Content-Type': 'text/plain' },
-        status: 500,
-      })
+      return unavailable('# Error generating robots.txt\n', 'text/plain')
     }
   }
 }
@@ -62,10 +58,10 @@ export function createRobotsHandler(targetCollections: string[]): PayloadHandler
 export function createRobotsUpdateHandler(): PayloadHandler {
   return async (req) => {
     try {
-      if (!isSeoPanelUser(req)) {
+      if (!(await isSeoPanelUser(req))) {
         return Response.json({ error: 'Unauthorized' }, { status: 401 })
       }
-      if (!isAdmin(req)) {
+      if (!(await isAdmin(req))) {
         return Response.json({ error: 'Admin access required' }, { status: 403 })
       }
 

@@ -22,7 +22,7 @@
 import type { PayloadHandler } from 'payload'
 import { randomBytes } from 'crypto'
 import type { SeoConfig } from '../types.js'
-import { encryptToken, safeEqual } from '../helpers/tokenCrypto.js'
+import { decryptToken, encryptToken, safeEqual } from '../helpers/tokenCrypto.js'
 import { escapeHtml } from '../helpers/escapeHtml.js'
 import {
   GSC_AUTH_COLLECTION as AUTH_COLLECTION,
@@ -36,13 +36,16 @@ import {
 } from '../helpers/gscClient.js'
 import { isSeoPanelUser } from '../helpers/isAdmin.js'
 
+/** Time to finish the Google consent screen. The expiry travels in the stored, compared state. */
+const STATE_TTL_MS = 10 * 60_000
+
 // ---------------------------------------------------------------------------
 // GET /gsc/status
 // ---------------------------------------------------------------------------
 export function createGscStatusHandler(basePath: string, seoConfig?: SeoConfig): PayloadHandler {
   return async (req) => {
     try {
-      if (!isSeoPanelUser(req)) return Response.json({ error: 'Unauthorized' }, { status: 401 })
+      if (!(await isSeoPanelUser(req))) return Response.json({ error: 'Unauthorized' }, { status: 401 })
       const cfg = getOAuthConfig(basePath, seoConfig)
       const doc = await getOrCreateAuthDoc(req.payload)
       return Response.json(
@@ -70,7 +73,7 @@ export function createGscStatusHandler(basePath: string, seoConfig?: SeoConfig):
 export function createGscAuthStartHandler(basePath: string, seoConfig?: SeoConfig): PayloadHandler {
   return async (req) => {
     try {
-      if (!isAdmin(req)) return Response.json({ error: 'Forbidden' }, { status: 403 })
+      if (!(await isAdmin(req))) return Response.json({ error: 'Forbidden' }, { status: 403 })
       const cfg = getOAuthConfig(basePath, seoConfig)
       if (!cfg) {
         return Response.json(
@@ -79,7 +82,7 @@ export function createGscAuthStartHandler(basePath: string, seoConfig?: SeoConfi
         )
       }
 
-      const state = randomBytes(24).toString('hex')
+      const state = `${randomBytes(24).toString('hex')}.${Date.now() + STATE_TTL_MS}`
       const doc = await getOrCreateAuthDoc(req.payload)
       await req.payload.update({
         collection: AUTH_COLLECTION,
@@ -116,9 +119,9 @@ export function createGscCallbackHandler(basePath: string, seoConfig?: SeoConfig
     // and would otherwise be a reflected XSS running with the admin's session.
     // The CSP is a second line of defence — nothing may execute on this page;
     // `style-src 'unsafe-inline'` only keeps the inline `style=` attributes.
-    const htmlPage = (title: string, body: string) =>
+    const htmlPage = (title: string, body: string, reload?: string) =>
       new Response(
-        `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(title)}</title></head><body style="font-family:system-ui;padding:2rem;max-width:40rem;margin:auto"><h1>${escapeHtml(title)}</h1><p>${escapeHtml(body)}</p><p><a href="/admin/performance">← Back to the SEO dashboard</a></p></body></html>`,
+        `<!doctype html><html><head><meta charset="utf-8">${reload ? `<meta http-equiv="refresh" content="0;url=${escapeHtml(reload)}">` : ''}<title>${escapeHtml(title)}</title></head><body style="font-family:system-ui;padding:2rem;max-width:40rem;margin:auto"><h1>${escapeHtml(title)}</h1><p>${escapeHtml(body)}</p><p><a href="/admin/performance">← Back to the SEO dashboard</a></p></body></html>`,
         {
           status: 200,
           headers: {
@@ -132,7 +135,13 @@ export function createGscCallbackHandler(basePath: string, seoConfig?: SeoConfig
       )
     try {
       // The callback is hit by a browser redirect; require an authenticated admin session.
-      if (!isAdmin(req)) {
+      if (!(await isAdmin(req))) {
+        // Payload (depending on version) hides the session on a cross-site arrival: load the
+        // same address once more from this site. A reload is `same-origin`, so it cannot loop.
+        if (req.headers.get('sec-fetch-site') === 'cross-site' && !(await isSeoPanelUser(req))) {
+          const { pathname, search } = new URL(req.url as string)
+          return htmlPage('Finishing the connection…', 'One moment.', `${pathname}${search}`)
+        }
         return htmlPage('Connection failed', 'You must be signed in as an admin to connect Google Search Console.')
       }
       const cfg = getOAuthConfig(basePath, seoConfig)
@@ -148,6 +157,9 @@ export function createGscCallbackHandler(basePath: string, seoConfig?: SeoConfig
       const doc = await getOrCreateAuthDoc(req.payload)
       if (!doc.pendingState || !safeEqual(state, doc.pendingState as string)) {
         return htmlPage('Connection failed', 'Invalid state (possible CSRF). Please restart the connection.')
+      }
+      if (!(Number(state.split('.')[1]) > Date.now())) {
+        return htmlPage('Connection failed', 'This attempt has expired. Please restart the connection.')
       }
 
       const tokens = await tokenRequest(cfg, {
@@ -209,7 +221,7 @@ export function createGscCallbackHandler(basePath: string, seoConfig?: SeoConfig
 export function createGscDataHandler(basePath: string, seoConfig?: SeoConfig): PayloadHandler {
   return async (req) => {
     try {
-      if (!isAdmin(req)) return Response.json({ error: 'Forbidden' }, { status: 403 })
+      if (!(await isAdmin(req))) return Response.json({ error: 'Forbidden' }, { status: 403 })
       const cfg = getOAuthConfig(basePath, seoConfig)
       if (!cfg) return Response.json({ error: 'GSC OAuth not configured.' }, { status: 400 })
 
@@ -266,21 +278,41 @@ export function createGscDataHandler(basePath: string, seoConfig?: SeoConfig): P
   }
 }
 
+/** Withdraw the grant at Google. The local token is cleared whatever the answer. */
+async function revokeToken(req: Parameters<PayloadHandler>[0], encrypted: string): Promise<boolean> {
+  try {
+    const secret = (req.payload as unknown as { secret?: string }).secret || ''
+    const response = await fetch('https://oauth2.googleapis.com/revoke', {
+      method: 'POST',
+      body: new URLSearchParams({ token: decryptToken(encrypted, secret) }),
+      signal: AbortSignal.timeout(10_000),
+    })
+    if (!response.ok) throw new Error(`HTTP ${response.status}`)
+    return true
+  } catch (error) {
+    req.payload.logger.warn(
+      `[seo] gsc-disconnect: Google did not confirm the revocation (${error instanceof Error ? error.message : 'error'}). Remove the access in the Google account.`,
+    )
+    return false
+  }
+}
+
 // ---------------------------------------------------------------------------
 // POST /gsc/disconnect — clear stored token
 // ---------------------------------------------------------------------------
 export function createGscDisconnectHandler(): PayloadHandler {
   return async (req) => {
     try {
-      if (!isAdmin(req)) return Response.json({ error: 'Forbidden' }, { status: 403 })
+      if (!(await isAdmin(req))) return Response.json({ error: 'Forbidden' }, { status: 403 })
       const doc = await getOrCreateAuthDoc(req.payload)
+      const revoked = doc.refreshTokenEnc ? await revokeToken(req, doc.refreshTokenEnc as string) : false
       await req.payload.update({
         collection: AUTH_COLLECTION,
         id: doc.id,
         data: { refreshTokenEnc: null, pendingState: null, connectedEmail: null, connectedAt: null, scope: null },
         overrideAccess: true,
       })
-      return Response.json({ disconnected: true }, { headers: { 'Cache-Control': 'no-store' } })
+      return Response.json({ disconnected: true, revoked }, { headers: { 'Cache-Control': 'no-store' } })
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Internal server error'
       req.payload.logger.error(`[seo] gsc-disconnect error: ${message}`)

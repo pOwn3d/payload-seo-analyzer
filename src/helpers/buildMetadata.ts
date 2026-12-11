@@ -70,6 +70,11 @@ function resolveSiteUrl(explicit?: string): string {
   ).replace(/\/$/, '')
 }
 
+/** True when a flag or a robots directive removes the document from indexing. */
+export function isNoindex(doc: Record<string, unknown>): boolean {
+  return !parseRobots(doc, (doc.meta || {}) as Record<string, unknown>).index
+}
+
 function parseRobots(
   doc: Record<string, unknown>,
   meta: Record<string, unknown>,

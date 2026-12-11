@@ -1,7 +1,7 @@
 /**
  * MetaTitleField — Custom Payload CMS field component for meta title.
  *
- * Adds a character counter (30-60 optimal range) with color indicator,
+ * Adds a character counter (optimal range from the title thresholds) with color indicator,
  * a progress bar, and an optional "Generate" button that calls the
  * plugin's generate endpoint to auto-fill the title via user-provided
  * generate functions.
@@ -16,6 +16,8 @@ import React, { useCallback, useState, useId } from 'react'
 import { useField, useDocumentInfo } from '@payloadcms/ui'
 import { useDashboardT } from '../hooks/useSeoLocale.js'
 import { withSeoErrorBoundary } from './withSeoErrorBoundary.js'
+import { useAnalysisConfig } from '../hooks/useAnalysisConfig.js'
+import { resolveThresholds } from '../helpers/thresholds.js'
 import { resolveMetaFieldOptions, type MetaFieldOptionProps } from './metaFieldOptions.js'
 
 // ---------------------------------------------------------------------------
@@ -45,33 +47,31 @@ const C = {
   surface50: 'var(--theme-elevation-50, #f9fafb)',
 }
 
-// ---------------------------------------------------------------------------
-// Constants
-// ---------------------------------------------------------------------------
-
-const TITLE_MIN = 30
-const TITLE_MAX = 60
+interface Range {
+  min: number
+  max: number
+}
 
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
 
-function getCharColor(len: number): string {
+function getCharColor(len: number, { min, max }: Range): string {
   if (len === 0) return C.textSecondary
-  if (len >= TITLE_MIN && len <= TITLE_MAX) return C.green
-  if (len > 0 && len < TITLE_MIN) return C.orange
+  if (len >= min && len <= max) return C.green
+  if (len > 0 && len < min) return C.orange
   return C.red
 }
 
-function getProgressPercent(len: number): number {
+function getProgressPercent(len: number, { max }: Range): number {
   if (len === 0) return 0
-  return Math.min((len / TITLE_MAX) * 100, 100)
+  return Math.min((len / max) * 100, 100)
 }
 
-function getProgressColor(len: number): string {
+function getProgressColor(len: number, { min, max }: Range): string {
   if (len === 0) return 'var(--theme-elevation-200, #e5e7eb)'
-  if (len >= TITLE_MIN && len <= TITLE_MAX) return C.green
-  if (len < TITLE_MIN) return C.orange
+  if (len >= min && len <= max) return C.green
+  if (len < min) return C.orange
   return C.red
 }
 
@@ -94,9 +94,12 @@ function MetaTitleFieldInner(props: MetaTitleFieldProps) {
   const [error, setError] = useState<string | null>(null)
 
   const charCount = (value || '').length
-  const charColor = getCharColor(charCount)
-  const progressPercent = getProgressPercent(charCount)
-  const progressColor = getProgressColor(charCount)
+  // The counter judges with the same limits as the analysis.
+  const limits = resolveThresholds(useAnalysisConfig().config.thresholds)
+  const range: Range = { min: limits.titleLengthMin, max: limits.titleLengthMax }
+  const charColor = getCharColor(charCount, range)
+  const progressPercent = getProgressPercent(charCount, range)
+  const progressColor = getProgressColor(charCount, range)
 
   const handleGenerate = useCallback(async () => {
     setLoading(true)
@@ -166,7 +169,7 @@ function MetaTitleFieldInner(props: MetaTitleFieldProps) {
             color: charColor,
           }}
         >
-          {charCount} / {TITLE_MAX} {t.metaTitle.characters}
+          {charCount} / {range.max} {t.metaTitle.characters}
         </span>
       </div>
 
@@ -257,7 +260,7 @@ function MetaTitleFieldInner(props: MetaTitleFieldProps) {
         }}
       >
         <span>
-          {t.metaTitle.optimal} {TITLE_MIN}-{TITLE_MAX} {t.metaTitle.characters}
+          {t.metaTitle.optimal} {range.min}-{range.max} {t.metaTitle.characters}
         </span>
         <span
           style={{
@@ -265,10 +268,10 @@ function MetaTitleFieldInner(props: MetaTitleFieldProps) {
             color: charColor,
           }}
         >
-          {charCount < TITLE_MIN
-            ? `${TITLE_MIN - charCount} ${t.metaTitle.charactersMissing}`
-            : charCount > TITLE_MAX
-              ? `${charCount - TITLE_MAX} ${t.metaTitle.charactersTooMany}`
+          {charCount < range.min
+            ? `${range.min - charCount} ${t.metaTitle.charactersMissing}`
+            : charCount > range.max
+              ? `${charCount - range.max} ${t.metaTitle.charactersTooMany}`
               : t.metaTitle.idealLength}
         </span>
       </div>

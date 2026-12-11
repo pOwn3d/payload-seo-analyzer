@@ -1,7 +1,7 @@
 /**
  * MetaDescriptionField — Custom Payload CMS field component for meta description.
  *
- * Adds a character counter (120-160 optimal range) with color indicator,
+ * Adds a character counter (optimal range from the description thresholds) with color indicator,
  * a progress bar, and an optional "Generate" button that calls the
  * plugin's generate endpoint to auto-fill the description via user-provided
  * generate functions.
@@ -16,6 +16,8 @@ import React, { useCallback, useState, useId } from 'react'
 import { useField, useDocumentInfo } from '@payloadcms/ui'
 import { useDashboardT } from '../hooks/useSeoLocale.js'
 import { withSeoErrorBoundary } from './withSeoErrorBoundary.js'
+import { useAnalysisConfig } from '../hooks/useAnalysisConfig.js'
+import { resolveThresholds } from '../helpers/thresholds.js'
 import { resolveMetaFieldOptions, type MetaFieldOptionProps } from './metaFieldOptions.js'
 
 // ---------------------------------------------------------------------------
@@ -45,33 +47,31 @@ const C = {
   surface50: 'var(--theme-elevation-50, #f9fafb)',
 }
 
-// ---------------------------------------------------------------------------
-// Constants
-// ---------------------------------------------------------------------------
-
-const DESC_MIN = 120
-const DESC_MAX = 160
+interface Range {
+  min: number
+  max: number
+}
 
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
 
-function getCharColor(len: number): string {
+function getCharColor(len: number, { min, max }: Range): string {
   if (len === 0) return C.textSecondary
-  if (len >= DESC_MIN && len <= DESC_MAX) return C.green
-  if (len > 0 && len < DESC_MIN) return C.orange
+  if (len >= min && len <= max) return C.green
+  if (len > 0 && len < min) return C.orange
   return C.red
 }
 
-function getProgressPercent(len: number): number {
+function getProgressPercent(len: number, { max }: Range): number {
   if (len === 0) return 0
-  return Math.min((len / DESC_MAX) * 100, 100)
+  return Math.min((len / max) * 100, 100)
 }
 
-function getProgressColor(len: number): string {
+function getProgressColor(len: number, { min, max }: Range): string {
   if (len === 0) return 'var(--theme-elevation-200, #e5e7eb)'
-  if (len >= DESC_MIN && len <= DESC_MAX) return C.green
-  if (len < DESC_MIN) return C.orange
+  if (len >= min && len <= max) return C.green
+  if (len < min) return C.orange
   return C.red
 }
 
@@ -94,9 +94,12 @@ function MetaDescriptionFieldInner(props: MetaDescriptionFieldProps) {
   const [error, setError] = useState<string | null>(null)
 
   const charCount = (value || '').length
-  const charColor = getCharColor(charCount)
-  const progressPercent = getProgressPercent(charCount)
-  const progressColor = getProgressColor(charCount)
+  // The counter judges with the same limits as the analysis.
+  const limits = resolveThresholds(useAnalysisConfig().config.thresholds)
+  const range: Range = { min: limits.metaDescLengthMin, max: limits.metaDescLengthMax }
+  const charColor = getCharColor(charCount, range)
+  const progressPercent = getProgressPercent(charCount, range)
+  const progressColor = getProgressColor(charCount, range)
 
   const handleGenerate = useCallback(async () => {
     setLoading(true)
@@ -166,7 +169,7 @@ function MetaDescriptionFieldInner(props: MetaDescriptionFieldProps) {
             color: charColor,
           }}
         >
-          {charCount} / {DESC_MAX} {t.metaDescription.characters}
+          {charCount} / {range.max} {t.metaDescription.characters}
         </span>
       </div>
 
@@ -260,7 +263,7 @@ function MetaDescriptionFieldInner(props: MetaDescriptionFieldProps) {
         }}
       >
         <span>
-          {t.metaDescription.optimal} {DESC_MIN}-{DESC_MAX} {t.metaDescription.characters}
+          {t.metaDescription.optimal} {range.min}-{range.max} {t.metaDescription.characters}
         </span>
         <span
           style={{
@@ -268,10 +271,10 @@ function MetaDescriptionFieldInner(props: MetaDescriptionFieldProps) {
             color: charColor,
           }}
         >
-          {charCount < DESC_MIN
-            ? `${DESC_MIN - charCount} ${t.metaDescription.charactersMissing}`
-            : charCount > DESC_MAX
-              ? `${charCount - DESC_MAX} ${t.metaDescription.charactersTooMany}`
+          {charCount < range.min
+            ? `${range.min - charCount} ${t.metaDescription.charactersMissing}`
+            : charCount > range.max
+              ? `${charCount - range.max} ${t.metaDescription.charactersTooMany}`
               : t.metaDescription.idealLength}
         </span>
       </div>

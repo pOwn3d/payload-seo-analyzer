@@ -14,7 +14,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { isSeoAdmin, isSeoAdminRequest, isSeoPanelUser } from '../helpers/isAdmin.js'
 import { isPrivateIP, isPrivateUrl } from '../helpers/ssrfGuard.js'
 import { validateRedirectDestination, validateRedirectTarget } from '../helpers/redirectSafety.js'
-import { createAutoRedirectHook } from '../hooks/autoRedirect.js'
+import { createAutoRedirectHooks } from '../hooks/autoRedirect.js'
 import { createAuditHandler } from '../endpoints/audit.js'
 import { createAiContentBriefHandler, MAX_KEYWORD_LENGTH } from '../endpoints/aiContentBrief.js'
 import { createSitemapHandler } from '../endpoints/sitemap.js'
@@ -58,43 +58,43 @@ describe('SEO-01 — the admin gate checks the auth collection, not just `req.us
     else process.env.SEO_ADMIN_USER_COLLECTIONS = prev
   })
 
-  it('denies a front-office customer, even role-less (fail-open no longer reaches them)', () => {
+  it('denies a front-office customer, even role-less (fail-open no longer reaches them)', async () => {
     const req = { user: customer, payload: multiAuthPayload }
-    expect(isSeoPanelUser(req)).toBe(false)
-    expect(isSeoAdminRequest(req)).toBe(false)
+    expect(await isSeoPanelUser(req)).toBe(false)
+    expect(await isSeoAdminRequest(req)).toBe(false)
   })
 
-  it('denies a customer who even carries role: admin on their own collection', () => {
+  it('denies a customer who even carries role: admin on their own collection', async () => {
     const req = { user: { ...customer, role: 'admin' }, payload: multiAuthPayload }
-    expect(isSeoAdminRequest(req)).toBe(false)
+    expect(await isSeoAdminRequest(req)).toBe(false)
   })
 
-  it('still allows the admin-panel user (role-less setups keep working)', () => {
+  it('still allows the admin-panel user (role-less setups keep working)', async () => {
     const req = { user: staff, payload: multiAuthPayload }
-    expect(isSeoPanelUser(req)).toBe(true)
-    expect(isSeoAdminRequest(req)).toBe(true)
+    expect(await isSeoPanelUser(req)).toBe(true)
+    expect(await isSeoAdminRequest(req)).toBe(true)
   })
 
-  it('honours a custom admin collection slug declared by the host', () => {
+  it('honours a custom admin collection slug declared by the host', async () => {
     const req = { user: { id: 1, collection: 'staff' }, payload: { config: { admin: { user: 'staff' } } } }
-    expect(isSeoAdminRequest(req)).toBe(true)
+    expect(await isSeoAdminRequest(req)).toBe(true)
   })
 
-  it('supports several admin collections via SEO_ADMIN_USER_COLLECTIONS', () => {
+  it('supports several admin collections via SEO_ADMIN_USER_COLLECTIONS', async () => {
     process.env.SEO_ADMIN_USER_COLLECTIONS = 'users, staff'
-    expect(isSeoPanelUser({ user: { id: 1, collection: 'staff' }, payload: multiAuthPayload })).toBe(true)
-    expect(isSeoPanelUser({ user: customer, payload: multiAuthPayload })).toBe(false)
+    expect(await isSeoPanelUser({ user: { id: 1, collection: 'staff' }, payload: multiAuthPayload })).toBe(true)
+    expect(await isSeoPanelUser({ user: customer, payload: multiAuthPayload })).toBe(false)
   })
 
-  it('keeps the legacy behaviour when the host exposes no admin collection', () => {
+  it('keeps the legacy behaviour when the host exposes no admin collection', async () => {
     // Unknown origin → we cannot prove the user is foreign; do not lock admins out.
-    expect(isSeoPanelUser({ user: { id: 1 }, payload: multiAuthPayload })).toBe(true)
-    expect(isSeoPanelUser({ user: customer, payload: {} })).toBe(true)
+    expect(await isSeoPanelUser({ user: { id: 1 }, payload: multiAuthPayload })).toBe(true)
+    expect(await isSeoPanelUser({ user: customer, payload: {} })).toBe(true)
   })
 
-  it('rejects anonymous callers', () => {
-    expect(isSeoPanelUser({ payload: multiAuthPayload })).toBe(false)
-    expect(isSeoAdminRequest({ user: null, payload: multiAuthPayload })).toBe(false)
+  it('rejects anonymous callers', async () => {
+    expect(await isSeoPanelUser({ payload: multiAuthPayload })).toBe(false)
+    expect(await isSeoAdminRequest({ user: null, payload: multiAuthPayload })).toBe(false)
   })
 
   it('leaves the user-only role helper untouched for existing consumers', () => {
@@ -279,33 +279,42 @@ describe('SEO-06 — external redirect destinations are gated', () => {
     expect(res.external).toBe(true)
   })
 
-  it('auto-redirect turns a URL-shaped slug into nothing, never into an off-site 301', async () => {
-    const create = vi.fn()
-    const hook = createAutoRedirectHook('seo-redirects')
-    await hook({
-      data: { slug: 'https://evil.example' },
-      originalDoc: { slug: 'ancienne-page' },
+  /** One published slug change, through both hooks, against a stubbed Local API. */
+  async function renameSlug(from: string, to: string) {
+    const create = vi.fn(async () => ({ id: 1 }))
+    const none = vi.fn(async () => ({ docs: [], errors: [] }))
+    const { beforeChange, afterChange } = createAutoRedirectHooks('seo-redirects')
+    const context = {}
+    const shared = {
+      collection: { slug: 'pages' },
+      context,
       operation: 'update',
       req: {
-        payload: { find: vi.fn(async () => ({ docs: [] })), create, logger: multiAuthPayload.logger },
+        context,
+        payload: {
+          findByID: vi.fn(async () => ({ id: 1, slug: from })),
+          find: none,
+          update: none,
+          delete: none,
+          create,
+          logger: multiAuthPayload.logger,
+        },
       },
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    } as any)
+    }
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    await beforeChange({ ...shared, data: { slug: to }, originalDoc: { id: 1, slug: from } } as any)
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    await afterChange({ ...shared, doc: { id: 1, slug: to } } as any)
+    return create
+  }
+
+  it('auto-redirect turns a URL-shaped slug into nothing, never into an off-site 301', async () => {
+    const create = await renameSlug('ancienne-page', 'https://evil.example')
     expect(create).not.toHaveBeenCalled()
   })
 
   it('auto-redirect still records an ordinary slug change', async () => {
-    const create = vi.fn(async () => ({ id: 1 }))
-    const hook = createAutoRedirectHook('seo-redirects')
-    await hook({
-      data: { slug: 'nouvelle-page' },
-      originalDoc: { slug: 'ancienne-page' },
-      operation: 'update',
-      req: {
-        payload: { find: vi.fn(async () => ({ docs: [] })), create, logger: multiAuthPayload.logger },
-      },
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    } as any)
+    const create = await renameSlug('ancienne-page', 'nouvelle-page')
     expect(create).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({ from: '/ancienne-page', to: '/nouvelle-page' }),
@@ -805,7 +814,7 @@ describe('SEO-11 — visitor-supplied log fields are length-capped', () => {
       makeLogsReq(
         {
           url: '/page-absente',
-          referrer: 'https://evil.example/?p=' + 'A'.repeat(200_000),
+          referrer: 'https://evil.example/' + 'A'.repeat(200_000),
           userAgent: 'B'.repeat(200_000),
         },
         create,
@@ -820,7 +829,7 @@ describe('SEO-11 — visitor-supplied log fields are length-capped', () => {
 
   it('leaves a normal referrer and user agent untouched', async () => {
     const create = vi.fn(async () => ({ id: '1' }))
-    const referrer = 'https://www.google.com/search?q=consilioweb'
+    const referrer = 'https://www.google.com/search'
     const userAgent =
       'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36'
 
@@ -972,31 +981,31 @@ describe('SEO-12 — the public sitemap extensions are cached and really bounded
 // shell (full clientConfig serialized to their browser).
 // ---------------------------------------------------------------------------
 describe('SEO-13 — the admin views require an admin-panel session', () => {
-  it('turns a front-office customer away, exactly as Payload would have', () => {
-    expect(seoViewRedirectTarget({ req: { user: customer, payload: multiAuthPayload } })).toBe(
+  it('turns a front-office customer away, exactly as Payload would have', async () => {
+    expect(await seoViewRedirectTarget({ req: { user: customer, payload: multiAuthPayload } })).toBe(
       '/admin/unauthorized',
     )
   })
 
-  it('sends an anonymous visitor to the login screen', () => {
-    expect(seoViewRedirectTarget({ req: { payload: multiAuthPayload } })).toBe('/admin/login')
-    expect(seoViewRedirectTarget(undefined)).toBe('/admin/login')
+  it('sends an anonymous visitor to the login screen', async () => {
+    expect(await seoViewRedirectTarget({ req: { payload: multiAuthPayload } })).toBe('/admin/login')
+    expect(await seoViewRedirectTarget(undefined)).toBe('/admin/login')
   })
 
-  it('lets the admin-panel user render the view', () => {
-    expect(seoViewRedirectTarget({ req: { user: staff, payload: multiAuthPayload } })).toBeNull()
+  it('lets the admin-panel user render the view', async () => {
+    expect(await seoViewRedirectTarget({ req: { user: staff, payload: multiAuthPayload } })).toBeNull()
   })
 
-  it('follows a host that renamed its admin route', () => {
+  it('follows a host that renamed its admin route', async () => {
     const payload = { config: { admin: { user: 'users' }, routes: { admin: '/back-office' } } }
-    expect(seoViewRedirectTarget({ req: { user: customer, payload } })).toBe(
+    expect(await seoViewRedirectTarget({ req: { user: customer, payload } })).toBe(
       '/back-office/unauthorized',
     )
   })
 
-  it('never builds a protocol-relative target out of the host config', () => {
+  it('never builds a protocol-relative target out of the host config', async () => {
     const payload = { config: { admin: { user: 'users' }, routes: { admin: '/' } } }
-    const target = seoViewRedirectTarget({ req: { user: customer, payload } })
+    const target = await seoViewRedirectTarget({ req: { user: customer, payload } })
     expect(target?.startsWith('//')).toBe(false)
   })
 
@@ -1028,12 +1037,12 @@ describe('SEO-14 — the fail-open needs an absent role field, not a non-string 
     expect(isSeoAdmin({ roles: 'editor' })).toBe(false)
   })
 
-  it('closes the endpoint gate for that same editor', () => {
+  it('closes the endpoint gate for that same editor', async () => {
     expect(
-      isSeoAdminRequest({ user: { id: 2, collection: 'users', role: 3 }, payload: multiAuthPayload }),
+      await isSeoAdminRequest({ user: { id: 2, collection: 'users', role: 3 }, payload: multiAuthPayload }),
     ).toBe(false)
     expect(
-      isSeoAdminRequest({
+      await isSeoAdminRequest({
         user: { id: 2, collection: 'users', roles: 'editor' },
         payload: multiAuthPayload,
       }),
@@ -1053,13 +1062,13 @@ describe('SEO-14 — the fail-open needs an absent role field, not a non-string 
     expect(isSeoAdmin({ id: 1, role: undefined, roles: null })).toBe(true)
   })
 
-  it('tells the operator when a role field carries no readable name', () => {
+  it('tells the operator when a role field carries no readable name', async () => {
     const warn = vi.fn()
     const payload = { config: { admin: { user: 'seo14-opaque' } }, logger: { warn } }
-    isSeoAdminRequest({ user: { id: 2, collection: 'seo14-opaque', role: 7 }, payload })
+    await isSeoAdminRequest({ user: { id: 2, collection: 'seo14-opaque', role: 7 }, payload })
     expect(warn).toHaveBeenCalledTimes(1)
     // …once per boot, not once per request.
-    isSeoAdminRequest({ user: { id: 3, collection: 'seo14-opaque', role: 8 }, payload })
+    await isSeoAdminRequest({ user: { id: 3, collection: 'seo14-opaque', role: 8 }, payload })
     expect(warn).toHaveBeenCalledTimes(1)
   })
 })

@@ -13,6 +13,7 @@ import type { SeoConfig } from '../types.js'
 import { buildDocPath } from '../helpers/docUrl.js'
 import { fetchAllDocs } from '../helpers/fetchAllDocs.js'
 import { isSeoPanelUser } from '../helpers/isAdmin.js'
+import { isExcludedFromSitemap, sitemapHints, type SitemapSettings } from '../helpers/sitemapRules.js'
 
 // ---------------------------------------------------------------------------
 // Types
@@ -34,23 +35,6 @@ interface SitemapPreviewEntry {
 }
 
 // ---------------------------------------------------------------------------
-// Simple glob matching: supports trailing * (startsWith)
-// ---------------------------------------------------------------------------
-
-function matchPattern(slug: string, pattern: string): boolean {
-  // Exact match
-  if (pattern === slug) return true
-
-  // Wildcard at end: "blog/*" matches "blog/article-1"
-  if (pattern.endsWith('*')) {
-    const prefix = pattern.slice(0, -1)
-    return slug.startsWith(prefix)
-  }
-
-  return false
-}
-
-// ---------------------------------------------------------------------------
 // Endpoint handler
 // ---------------------------------------------------------------------------
 
@@ -60,13 +44,14 @@ export function createSitemapConfigHandler(
 ): PayloadHandler {
   return async (req) => {
     try {
-      if (!isSeoPanelUser(req)) {
+      if (!(await isSeoPanelUser(req))) {
         return Response.json({ error: 'Unauthorized' }, { status: 401 })
       }
 
       // 1. Fetch settings
       let excludedSlugs: string[] = []
       let defaultChangefreq = 'weekly'
+      let sitemapSettings: SitemapSettings = {}
       let defaultPriority = 0.5
       let priorityOverrides: PriorityOverride[] = []
 
@@ -81,6 +66,7 @@ export function createSitemapConfigHandler(
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
           const sitemap = (settings as any).sitemap
           if (sitemap && typeof sitemap === 'object') {
+            sitemapSettings = sitemap
             if (Array.isArray(sitemap.excludedSlugs)) {
               excludedSlugs = sitemap.excludedSlugs
                 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -111,7 +97,6 @@ export function createSitemapConfigHandler(
       }
 
       // 2. Fetch all pages + posts
-      const excludedSet = new Set(excludedSlugs)
       const preview: SitemapPreviewEntry[] = []
       let totalPages = 0
       let excludedCount = 0
@@ -130,30 +115,16 @@ export function createSitemapConfigHandler(
         totalPages++
 
         // Check exclusion
-        if (excludedSet.has(slug)) {
+        if (isExcludedFromSitemap(slug, sitemapSettings)) {
           excludedCount++
           continue
         }
 
-        // Compute priority and changefreq for this page
-        let pageChangefreq = defaultChangefreq
-        let pagePriority = defaultPriority
-
-        // Apply overrides (last match wins)
-        for (const override of priorityOverrides) {
-          if (matchPattern(slug, override.slugPattern)) {
-            pagePriority = override.priority
-            if (override.changefreq) {
-              pageChangefreq = override.changefreq
-            }
-          }
-        }
-
-        // Homepage gets highest priority if no override set
-        if ((slug === 'home' || slug === '') && !priorityOverrides.some((o) => matchPattern(slug, o.slugPattern))) {
-          pagePriority = 1.0
-          pageChangefreq = 'daily'
-        }
+        const { priority: pagePriority, changefreq: pageChangefreq } = sitemapHints(
+          slug,
+          collectionSlug,
+          sitemapSettings,
+        )
 
         preview.push({
           // Same path builder as sitemap.xml (sitemap.ts): the preview must show

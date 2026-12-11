@@ -112,7 +112,7 @@ export function buildSeoInputFromDoc(
     heroLinks: hero.links || undefined,
     heroMedia: hero.media || undefined,
     blocks: (doc.layout as unknown[]) || undefined,
-    content: isPost ? (doc.content as unknown) : undefined,
+    content: (doc.content as unknown) || undefined,
     isPost,
     isCornerstone: !!doc.isCornerstone,
     updatedAt: (doc.updatedAt as string) || undefined,
@@ -136,7 +136,7 @@ export function createValidateHandler(
 ): PayloadHandler {
   return async (req) => {
     try {
-      if (!isSeoPanelUser(req)) {
+      if (!(await isSeoPanelUser(req))) {
         return Response.json({ error: 'Unauthorized' }, { status: 401 })
       }
 

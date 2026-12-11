@@ -3,6 +3,8 @@
  * Provides a simple, pragmatic translation system for the SEO Analyzer dashboard.
  */
 
+import type { AiFailureReason } from './helpers/aiModel.js'
+
 export type DashboardLocale = 'fr' | 'en' | (string & {})
 
 export interface DashboardTranslations {
@@ -73,7 +75,10 @@ export interface DashboardTranslations {
     bulkExport: string
     bulkNoChanges: string
     bulkCappedNote: string
+    bulkAiFailed: string
+    bulkHeuristicNote: string
     bulkAppliedNote: string
+    savedAsDraftNote: string
     searchPlaceholder: string
     allCollections: string
     allScores: string
@@ -524,6 +529,12 @@ export interface DashboardTranslations {
     labelSuggested: string
     labelFocusKeyword: string
     heuristicNote: string
+    heuristicFallbackNote: string
+    aiFailureTruncated: string
+    aiFailureRefusal: string
+    aiFailureInvalid: string
+    aiFailureError: string
+    aiFailureQuota: string
     applySaveHint: string
     noMetaChange: string
   }
@@ -687,7 +698,10 @@ const fr: DashboardTranslations = {
     bulkExport: 'Exporter CSV',
     bulkNoChanges: 'Aucune correction nécessaire sur la sélection.',
     bulkCappedNote: 'limite atteinte (affine la sélection)',
+    bulkAiFailed: 'Pages laissées telles quelles, faute de réponse utilisable de l\'IA :',
+    bulkHeuristicNote: 'Propositions heuristiques, sans IA (clé API Claude non configurée).',
     bulkAppliedNote: '✓ Corrections appliquées. Rafraîchis pour recalculer les scores (une seule fois, après tes lots).',
+    savedAsDraftNote: 'Enregistré dans le brouillon : en ligne à la prochaine publication.',
     searchPlaceholder: 'Rechercher (titre, slug, keyword)...',
     allCollections: 'Toutes les collections',
     allScores: 'Tous les scores',
@@ -856,7 +870,7 @@ const fr: DashboardTranslations = {
     monthly: 'Mensuel',
     yearly: 'Annuel',
     defaultPriority: 'Priorité par défaut',
-    defaultPriorityDesc: 'Valeur entre 0 et 1 (défaut: 0.5)',
+    defaultPriorityDesc: 'Entre 0 et 1. Vide : 0.8 pour les pages, 0.7 pour les articles ; accueil à 1.',
     priorityOverrides: 'Overrides de priorité',
     priorityOverridesDesc: 'Définir la priorité pour des patterns de slugs spécifiques',
     patternPlaceholder: 'Pattern (ex: blog/*)',
@@ -1138,6 +1152,12 @@ const fr: DashboardTranslations = {
     labelSuggested: 'Suggéré',
     labelFocusKeyword: 'Mot-clé cible',
     heuristicNote: 'Suggestions heuristiques (clé API Claude non configurée).',
+    heuristicFallbackNote: 'les suggestions ci-dessous sont heuristiques, sans IA.',
+    aiFailureTruncated: 'Réponse de l\'IA coupée avant la fin',
+    aiFailureRefusal: 'L\'IA a refusé de répondre',
+    aiFailureInvalid: 'Réponse de l\'IA illisible',
+    aiFailureError: 'Appel à l\'IA en échec',
+    aiFailureQuota: 'Limite quotidienne d\'appels à l\'IA atteinte',
     applySaveHint: 'Champs remplis — pensez à enregistrer le document.',
     noMetaChange: 'Aucun changement proposé.',
   },
@@ -1301,7 +1321,10 @@ const en: DashboardTranslations = {
     bulkExport: 'Export CSV',
     bulkNoChanges: 'No corrections needed on the selection.',
     bulkCappedNote: 'limit reached (narrow the selection)',
+    bulkAiFailed: 'Pages left as they are, with no usable AI answer:',
+    bulkHeuristicNote: 'Heuristic proposals, without AI (Claude API key not configured).',
     bulkAppliedNote: '✓ Corrections applied. Refresh to recompute scores (once, after your batches).',
+    savedAsDraftNote: 'Saved in the draft: goes live with the next publish.',
     searchPlaceholder: 'Search (title, slug, keyword)...',
     allCollections: 'All collections',
     allScores: 'All scores',
@@ -1470,7 +1493,7 @@ const en: DashboardTranslations = {
     monthly: 'Monthly',
     yearly: 'Yearly',
     defaultPriority: 'Default priority',
-    defaultPriorityDesc: 'Value between 0 and 1 (default: 0.5)',
+    defaultPriorityDesc: 'Between 0 and 1. Empty: 0.8 for pages, 0.7 for posts; home page at 1.',
     priorityOverrides: 'Priority overrides',
     priorityOverridesDesc: 'Define priority for specific slug patterns',
     patternPlaceholder: 'Pattern (e.g. blog/*)',
@@ -1752,6 +1775,12 @@ const en: DashboardTranslations = {
     labelSuggested: 'Suggested',
     labelFocusKeyword: 'Focus keyword',
     heuristicNote: 'Heuristic suggestions (Claude API key not configured).',
+    heuristicFallbackNote: 'the suggestions below are heuristic, without AI.',
+    aiFailureTruncated: 'The AI answer was cut off',
+    aiFailureRefusal: 'The AI declined to answer',
+    aiFailureInvalid: 'The AI answer was unreadable',
+    aiFailureError: 'The AI request failed',
+    aiFailureQuota: 'Daily AI request limit reached',
     applySaveHint: 'Fields filled — remember to save the document.',
     noMetaChange: 'No changes proposed.',
   },
@@ -1906,4 +1935,9 @@ export function resolveDashboardT(
   const builtIn = translations[base === 'fr' ? 'fr' : 'en']
   const override = language ? (custom?.[language] ?? (base ? custom?.[base] : undefined)) : undefined
   return override ? deepMergeTranslations(builtIn, override) : builtIn
+}
+
+/** Why the AI gave no usable answer, in the language of the dashboard. */
+export function aiFailureLabel(t: DashboardTranslations, reason: AiFailureReason): string {
+  return t.seoAnalyzer[`aiFailure${reason[0].toUpperCase()}${reason.slice(1)}` as `aiFailure${Capitalize<AiFailureReason>}`]
 }

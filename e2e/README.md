@@ -1,8 +1,9 @@
 # End-to-end harnesses
 
-Two independent, manually-run harnesses that exercise the plugin against a **real
+Two independent harnesses that exercise the plugin against a **real
 Payload v3** — kept out of `pnpm test` on purpose (Payload + native deps like
-libsql/sharp, and a browser, are heavy). Run them before a release.
+libsql/sharp, and a browser, are heavy). CI runs the first; run the browser one
+before a release.
 
 | Harness | Folder | Layer | What it proves |
 |---|---|---|---|
@@ -18,9 +19,12 @@ Payload v3 instance (not just unit tests): config transform, collection/field/ho
 registration, DB schema, `analyzeSeo` on a real doc, and meta writes (the
 bulk-apply target).
 
+It runs against the working copy (packed tarball), with the Payload version of the
+root lockfile. CI runs it on every push (job `integration`).
+
 ```bash
 cd e2e
-npm install payload@latest @payloadcms/db-sqlite@latest @payloadcms/richtext-lexical@latest @consilioweb/payload-seo-analyzer@latest sharp
+npm run pack:plugin
 node e2e.mjs   # exits 0 when all checks pass
 ```
 
@@ -28,7 +32,7 @@ node e2e.mjs   # exits 0 when all checks pass
 
 ## 2. Admin UI harness (`e2e/ui/`)
 
-Boots a **real Next.js 16 app with the Payload 3.90 admin mounted** and the SEO
+Boots a **real Next.js 16 app with the Payload 3.95 admin mounted** and the SEO
 plugin enabled, logs into the admin, then smoke-tests every plugin admin view in a
 real Chromium browser. For each view it asserts:
 

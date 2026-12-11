@@ -16,7 +16,7 @@ import { isSeoAdminRequest as isAdmin, isSeoPanelUser } from '../helpers/isAdmin
 export function createSettingsHandler(): PayloadHandler {
   return async (req) => {
     try {
-      if (!isSeoPanelUser(req)) {
+      if (!(await isSeoPanelUser(req))) {
         return Response.json({ error: 'Unauthorized' }, { status: 401 })
       }
 
@@ -33,7 +33,7 @@ export function createSettingsHandler(): PayloadHandler {
 
       // PATCH — update settings (admin only)
       if (req.method === 'PATCH') {
-        if (!isAdmin(req)) {
+        if (!(await isAdmin(req))) {
           return Response.json({ error: 'Admin access required' }, { status: 403 })
         }
         const rawBody = await parseJsonBody(req)

@@ -5,6 +5,135 @@ All notable changes to `@consilioweb/payload-seo-analyzer` will be documented in
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [5.0.0] - 2026-12-11
+
+**Breaking: narrower requirements.** React 18, Next.js 15.0, 15.1, 15.5 and 16.0 to 16.1 (and the
+releases of 15.2 to 15.4 below 15.2.9, 15.3.9 and 15.4.11) are no longer declared as supported.
+Payload's own packages already refused them.
+
+**Check before upgrading:** on a users collection that declares a `role` or `roles` field, give the
+`admin` value to the accounts that must stay SEO administrators; an empty field no longer counts.
+
+### Security
+
+- Writes authenticated by the session cookie must come from the site itself. An admin served from
+  another origin must be listed in Payload's `csrf` (or be the `serverURL`).
+- The `html` returned by `/schema-generator` and the schema builder's script tag are escaped like
+  `renderJsonLdScript`.
+- Stricter checks on the addresses the server calls (external link checker, AI alt text), and a size
+  limit applied while an image downloads. A redirect from the media to another origin now needs
+  `SEO_MEDIA_ORIGIN`.
+- `focusKeyword` and `focusKeywords` are no longer returned by the API to visitors.
+- `sitemap-images.xml` and `sitemap-video.xml` list only media an anonymous visitor can read: a
+  collection without public read access contributes none (a warning is logged).
+- `sitemap*.xml` and `llms.txt` leave out pages whose `robots` field says `noindex`.
+- `POST /seo-logs` stores the referrer without query string or fragment, and refused calls no longer
+  use up the allowance of accepted ones.
+- AI calls are capped per day (`SEO_AI_DAILY_LIMIT`, 500 by default, per server process), and
+  `/indexation-audit` stops at `SEO_FETCH_MAX_DOCS` and says so.
+- An alert webhook answering an error is no longer counted as sent, and times out after 10 seconds.
+- A Search Console connection must be finished within 10 minutes; disconnecting also revokes the
+  access at Google, and the callback works on the Payload versions that hide the session on the way
+  back from Google.
+- `seo-rank-history` is writable by SEO administrators, like the other SEO collections.
+- **The collection's `access.admin` is now evaluated** by the plugin's endpoints, admin views and
+  collections, as Payload does for its own panel.
+- **The role fallback depends on the declared fields, not on the value.** It applies only to a
+  collection with no `role`/`roles` field.
+- **`SEO_STRICT_READ_ACCESS=1` is honoured by `ai-optimize`, `ai-optimize-bulk`, `ai-content-brief`
+  and `content-grade`**, which refuse a document the caller cannot read.
+- The `access` functions of the plugin's collections now return a promise. Payload awaits them; if
+  you compose those of an exported collection factory yourself, `await` them too.
+
+### Changed
+
+- **The default AI model is `claude-sonnet-5-5`** (was `claude-sonnet-4-6`), and `/ai-rewrite` now
+  uses it too instead of a fixed Haiku 4.5, so it follows `SEO_AI_MODEL`. Reasoning tokens are billed
+  as output; set `SEO_AI_MODEL` to keep another model.
+- **Scores can move after upgrading.** Keywords are matched as whole words (plural endings accepted):
+  "art" is no longer found in "départ", and other inflections such as a feminine form no longer match.
+- Rule messages quote the configured limits instead of the default numbers.
+- **IndexNow users: serve the key at the root.** Submissions now announce `/indexnow-key.txt` (option
+  `indexNowKeyLocation`); add the rewrite shown in the README. The former location under `/api/` only
+  covered URLs under that folder, so pages were not accepted.
+- **The sitemap follows its default frequency and priority.** Settings saved so far carry the frequency
+  "weekly", which now applies to every page except the home page and custom priorities. An empty
+  priority keeps 0.8 for pages and 0.7 for posts.
+
+### Maintenance
+
+- CI also tests the lowest accepted versions, resolves a consumer project at both ends of the peer
+  ranges, mounts the packed tarball in a real Payload and imports it on Node 20.19.
+- A release tag must match `package.json` and belong to `main`; the publication job audits the
+  dependencies first, runs in the `npm` environment and can no longer write to the repository.
+- The publication job and `prepublishOnly` build before testing, so they pass on a clean checkout.
+- Development dependencies moved to Payload 3.95 and Next.js 16.5, clearing the audit advisories.
+
+### Fixed
+
+- **"Optimize with AI" was disabled in the editor** on saved documents. The sidebar also leaves the
+  current page out of the duplicate keyword check and the link suggestions again.
+- Stopping or restarting a background job (alerts, rank tracking, retention, cache warm-up) now also
+  cancels the run planned after boot, which could run twice after a re-initialisation.
+- **Restoring a version failed on Payload 3.79.1** (HTTP 500, nothing restored) with the automatic
+  redirects or the cache refresh in place.
+- **A failed AI answer is no longer taken for a result.** Cut off (`max_tokens`), declined or
+  unreadable answers are reported (`aiFailure`, or `code` on an error): `/ai-optimize-bulk` leaves
+  those pages untouched instead of writing heuristic text, the editor, the bulk preview and the CTR
+  panel say so, and `/ai-alt-text` writes nothing. Models that reason before answering now have the
+  output room to do both.
+- **Cached results follow the published content.** A deleted page leaves the sitemap at once, also
+  with the score history off; draft saves and autosaves no longer empty the caches.
+- **The score history keeps the latest published state** of each hour instead of the first save, and
+  ignores drafts.
+- `llms.txt` is cached, reads only the fields it prints and honours `SEO_FETCH_MAX_DOCS`.
+- Simultaneous requests for a sitemap, `llms.txt`, the link graph, the keyword research or the sitemap
+  audit read the content once; a failed read is no longer cached as an empty report.
+- Sitemaps, `robots.txt`, `llms.txt` and the breadcrumb build their URLs from `siteUrl` when no server
+  URL is set in the environment.
+- `sitemap.xml` and `robots.txt` no longer fail when `features.settings` is `false`.
+- A database error answers `503` without caching instead of publishing an empty sitemap or `llms.txt`.
+- The sitemap preview of the settings screen applies exclusions and custom priorities like the XML does.
+- **Custom thresholds now do something.** Title, description, word count, keyword density, Flesch and
+  slug limits saved in the SEO settings or passed as `thresholds` were ignored by the rules.
+  `keywordDensityMin` remains without effect.
+- **The editor scores like the dashboard.** The sidebar, the meta field counters and the previews now
+  use the disabled rules, weights and thresholds of the server, and treat only `posts` as posts.
+  Saving the SEO settings refreshes the cached analyses.
+- **The search preview of the `meta` group was always empty.** It now shows what is typed, under the
+  configured `siteUrl`.
+- The `content` field is read for every collection, not only `posts`.
+- Images known only by their id (editor form, dashboard audit at depth 0) are no longer reported as
+  missing their alt text; they are not judged.
+- A word that is only partly formatted or linked is counted as one word.
+- A focus keyword of three letters or fewer no longer passes the slug check automatically.
+- **The uninstall script no longer edits your code.** Rewriting it by text search could leave a config
+  that no longer parsed, or delete a `return`. `seo-analyzer-uninstall` is now a dry run that lists the
+  references by file and line; `--write` removes the package only once nothing imports it, and the import
+  map is regenerated with `run generate:importmap`.
+- **Automatic redirects follow publication.** A 301 is created only once a published slug change has
+  succeeded — not on a draft save, an autosave or a refused save. It uses `collectionRoutes`
+  (`/posts/old` → `/posts/new`), removes the rule that would loop back and re-points older rules so
+  there is no chain. Renaming a document that is not published creates none. On a database with
+  transactions, a redirect that cannot be written now fails the save instead of losing it silently.
+  Rules created by earlier versions are left as they are.
+- **Applying metadata no longer unpublishes a page.** Bulk apply, inline meta editing, cornerstone
+  marking, "mark reviewed", CTR suggestions and AI alt text wrote on top of the latest version: on a
+  published document with a pending draft, the page went offline and the draft replaced the live text.
+  When the latest version is a draft, the values are now saved in that draft, and the dashboard says so.
+- **Only the fields provided are written.** A title-only bulk correction no longer empties the meta
+  description, and an inline edit sends only what was changed.
+- **Writes follow the content locale.** `?locale=en` on `ai-optimize-bulk` and `ai-alt-text` writes
+  English instead of the default locale. `ai-optimize` reads that locale too, without fallback, and
+  for an SEO admin scans the latest version, the one an apply would change.
+- **A refused write is reported.** The CTR panel no longer shows "Applied" when the server refused,
+  and cornerstone marking and "mark reviewed" show the error.
+
+### Added
+
+- `PATCH /api/seo-plugin/apply-fields`, used by the dashboard in place of Payload's REST update. It
+  runs with the caller's access control.
+
 ## [4.2.2] - 2026-09-29
 
 No change to options or schema: nothing to migrate.
@@ -1451,6 +1580,7 @@ Four premium-tier features that close the gaps vs Yoast Premium / RankMath Pro.
 - Content freshness tracking
 - Uninstall script (`npx seo-analyzer-uninstall`)
 
+[5.0.0]: https://github.com/pOwn3d/payload-seo-analyzer/compare/v4.2.2...v5.0.0
 [4.2.2]: https://github.com/pOwn3d/payload-seo-analyzer/compare/v4.2.1...v4.2.2
 [4.2.1]: https://github.com/pOwn3d/payload-seo-analyzer/compare/v4.2.0...v4.2.1
 [4.2.0]: https://github.com/pOwn3d/payload-seo-analyzer/compare/v4.1.0...v4.2.0

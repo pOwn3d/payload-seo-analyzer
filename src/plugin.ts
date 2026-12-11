@@ -32,6 +32,7 @@ import { createIndexationAuditHandler } from './endpoints/indexationAudit.js'
 import { createHistoryHandler } from './endpoints/history.js'
 import { createSitemapAuditHandler } from './endpoints/sitemap-audit.js'
 import { createSettingsHandler } from './endpoints/settings.js'
+import { createAnalysisConfigHandler } from './endpoints/analysisConfig.js'
 import { createSuggestLinksHandler } from './endpoints/suggestLinks.js'
 import { createRedirectHandler } from './endpoints/createRedirect.js'
 import { createRedirectsHandler } from './endpoints/redirects.js'
@@ -40,6 +41,7 @@ import { createAiOptimizeHandler } from './endpoints/aiOptimize.js'
 import { createAiAltTextHandler, createAltTextAuditHandler } from './endpoints/aiAltText.js'
 import { createAiContentBriefHandler } from './endpoints/aiContentBrief.js'
 import { createAiOptimizeBulkHandler } from './endpoints/aiOptimizeBulk.js'
+import { createApplyFieldsHandler } from './endpoints/applyFields.js'
 import { createCannibalizationHandler } from './endpoints/cannibalization.js'
 import { createExternalLinksHandler } from './endpoints/externalLinks.js'
 import { createSitemapConfigHandler } from './endpoints/sitemapConfig.js'
@@ -86,8 +88,9 @@ import {
   createIndexNowHook,
 } from './endpoints/indexNow.js'
 import { createSeoLogsHandler } from './endpoints/seoLogs.js'
-import { createAutoRedirectHook } from './hooks/autoRedirect.js'
+import { createAutoRedirectHooks } from './hooks/autoRedirect.js'
 import { createTrackSeoScoreGlobalHook } from './hooks/trackSeoScore.js'
+import { createCacheInvalidationHooks, createGlobalCacheInvalidationHooks } from './hooks/invalidateCaches.js'
 import { startCacheWarmUp } from './warmCache.js'
 import { startRankTracker } from './rankTracker.js'
 import { startAlertsScheduler } from './alertsScheduler.js'
@@ -97,6 +100,7 @@ import { createRetentionPurgeHandler, createRetentionStatusHandler } from './end
 import { createAlertsDigestHandler, createAlertsRunHandler } from './endpoints/alerts.js'
 import { resolveGscSiteUrl } from './helpers/gscClient.js'
 import { createGenerateHandler } from './endpoints/generate.js'
+import { sameOriginWrites } from './helpers/sameOrigin.js'
 import { seoTranslations } from './translations.js'
 import { registerDashboardTranslations } from './dashboard-i18n.js'
 import { createRateLimiter, rateLimitKey } from './rateLimiter.js'
@@ -155,6 +159,12 @@ export interface SeoPluginConfig {
    * own entries (e.g. `{ projects: 'work' }`).
    */
   collectionRoutes?: CollectionRoutes
+  /**
+   * Public location of the IndexNow key file, as a path or a URL.
+   * Default: `/indexnow-key.txt`. Only the pages located under its folder can be
+   * submitted, and the app has to serve it there (a rewrite to the plugin endpoint).
+   */
+  indexNowKeyLocation?: string
   /**
    * Secret header value for the seo-logs POST endpoint. If set, POST requests must carry the
    * `X-SEO-Secret` header with this value — which is what lets a host's 404 middleware log hits
@@ -400,15 +410,34 @@ export const seoAnalyzerPlugin =
             ...collection,
             fields: assembleFields(existingFields, fieldsToAdd, { label, isAuth }),
           }
-          // Add auto-redirect hook (beforeChange — detects slug changes)
+          // Add auto-redirect hooks: remember the public slug, redirect once the change is published
           if (features.redirects) {
+            const redirect = createAutoRedirectHooks(
+              pluginConfig.redirectsCollection ?? 'seo-redirects',
+              pluginConfig.collectionRoutes,
+            )
             const existingBeforeHooks = updated.hooks?.beforeChange || []
+            const existingAfterHooks = updated.hooks?.afterChange || []
             updated.hooks = {
               ...updated.hooks,
               beforeChange: [
                 ...(Array.isArray(existingBeforeHooks) ? existingBeforeHooks : [existingBeforeHooks]),
-                createAutoRedirectHook(pluginConfig.redirectsCollection ?? 'seo-redirects'),
+                redirect.beforeChange,
               ],
+              afterChange: [
+                ...(Array.isArray(existingAfterHooks) ? existingAfterHooks : [existingAfterHooks]),
+                redirect.afterChange,
+              ],
+            }
+          }
+          // Empty the cached results when the published content changes
+          {
+            const invalidate = createCacheInvalidationHooks()
+            updated.hooks = {
+              ...updated.hooks,
+              beforeChange: [...(updated.hooks?.beforeChange || []), invalidate.beforeChange],
+              afterChange: [...(updated.hooks?.afterChange || []), invalidate.afterChange],
+              afterDelete: [...(updated.hooks?.afterDelete || []), invalidate.afterDelete],
             }
           }
           // Add score tracking hook
@@ -429,7 +458,7 @@ export const seoAnalyzerPlugin =
               ...updated.hooks,
               afterChange: [
                 ...(Array.isArray(existingHooks) ? existingHooks : [existingHooks]),
-                createIndexNowHook(basePath, seoConfig),
+                createIndexNowHook(seoConfig, pluginConfig.indexNowKeyLocation),
               ],
             }
           }
@@ -457,6 +486,14 @@ export const seoAnalyzerPlugin =
         const updated = {
           ...global,
           fields: assembleFields(existingFields as Field[], fieldsToAdd, { label }),
+        }
+
+        // Empty the cached results when the published content changes
+        const invalidate = createGlobalCacheInvalidationHooks()
+        updated.hooks = {
+          ...updated.hooks,
+          beforeChange: [...(updated.hooks?.beforeChange || []), invalidate.beforeChange],
+          afterChange: [...(updated.hooks?.afterChange || []), invalidate.afterChange],
         }
 
         // Add score tracking hook for globals (no auto-redirect — globals have no slug)
@@ -540,6 +577,11 @@ export const seoAnalyzerPlugin =
         path: `${basePath}/validate`,
         method: 'get',
         handler: createValidateHandler(targetCollections, targetGlobals, seoConfig),
+      },
+      {
+        path: `${basePath}/analysis-config`,
+        method: 'get',
+        handler: createAnalysisConfigHandler(seoConfig),
       },
       {
         path: `${basePath}/check-keyword`,
@@ -626,7 +668,13 @@ export const seoAnalyzerPlugin =
       {
         path: `${basePath}/breadcrumb`,
         method: 'get',
-        handler: createBreadcrumbHandler(targetCollections),
+        handler: createBreadcrumbHandler(targetCollections, seoConfig),
+      },
+      // The dashboard's own edits (inline meta, cornerstone, reviewed, CTR suggestion)
+      {
+        path: `${basePath}/apply-fields`,
+        method: 'patch',
+        handler: createApplyFieldsHandler(targetCollections),
       },
     )
 
@@ -722,7 +770,7 @@ export const seoAnalyzerPlugin =
     if (features.indexNow) {
       pluginEndpoints.push(
         { path: `${basePath}/indexnow-key.txt`, method: 'get', handler: createIndexNowKeyHandler() },
-        { path: `${basePath}/indexnow-submit`, method: 'post', handler: withRateLimit(createIndexNowSubmitHandler(basePath, targetCollections, seoConfig)) },
+        { path: `${basePath}/indexnow-submit`, method: 'post', handler: withRateLimit(createIndexNowSubmitHandler(targetCollections, seoConfig, pluginConfig.indexNowKeyLocation)) },
       )
     }
 
@@ -783,7 +831,7 @@ export const seoAnalyzerPlugin =
       {
         path: `${basePath}/robots.txt`,
         method: 'get' as const,
-        handler: createRobotsHandler(targetCollections),
+        handler: createRobotsHandler(targetCollections, seoConfig),
       },
       {
         path: `${basePath}/robots.txt`,
@@ -820,7 +868,10 @@ export const seoAnalyzerPlugin =
 
     config.endpoints = [
       ...(config.endpoints || []),
-      ...pluginEndpoints,
+      // Every write goes through the same origin check, in one place.
+      ...pluginEndpoints.map((endpoint) =>
+        endpoint.method === 'get' ? endpoint : { ...endpoint, handler: sameOriginWrites(endpoint.handler) },
+      ),
     ]
 
     // 3. Add admin views + nav link (conditionally based on features)
@@ -939,6 +990,7 @@ export const seoAnalyzerPlugin =
       seoAnalyzer: {
         ...((adminCustom.seoAnalyzer as Record<string, unknown> | undefined) ?? {}),
         features,
+        apiPath: `/api${basePath}`,
         ...(pluginConfig.customTranslations && { customTranslations: pluginConfig.customTranslations }),
       },
     }

@@ -2,7 +2,7 @@
   "name": "seo-analyzer-e2e-ui",
   "private": true,
   "type": "module",
-  "description": "Browser-driven e2e harness: boots a real Next.js 15 + Payload v3 admin with the SEO plugin mounted, logs in, and smoke-tests every plugin admin view (renders without uncaught errors or 5xx). Self-contained sub-project \u2014 installed and run independently of the plugin's unit suite.",
+  "description": "Browser-driven e2e harness: boots a real Next.js 16 + Payload v3 admin with the SEO plugin mounted, logs in, and smoke-tests every plugin admin view (renders without uncaught errors or 5xx). Self-contained sub-project \u2014 installed and run independently of the plugin's unit suite.",
   "scripts": {
     "dev": "next dev -p 3456",
     "build": "next build",
@@ -17,15 +17,15 @@
   },
   "dependencies": {
     "@consilioweb/payload-seo-analyzer": "file:./plugin.tgz",
-    "@payloadcms/db-sqlite": "3.90.1",
-    "@payloadcms/next": "3.90.1",
-    "@payloadcms/richtext-lexical": "3.90.1",
-    "@payloadcms/ui": "3.90.1",
+    "@payloadcms/db-sqlite": "3.95.0",
+    "@payloadcms/next": "3.95.0",
+    "@payloadcms/richtext-lexical": "3.95.0",
+    "@payloadcms/ui": "3.95.0",
     "graphql": "^16.8.1",
-    "next": "16.3.6",
-    "payload": "3.90.1",
-    "react": "^19.2.8",
-    "react-dom": "^19.2.8",
+    "next": "16.5.1",
+    "payload": "3.95.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "sharp": "^0.35.4"
   },
   "devDependencies": {

@@ -2,6 +2,9 @@
 
 import React, { useEffect, useState, useMemo, useCallback, useId } from 'react'
 import { ContentDecaySection } from './ContentDecaySection.js'
+import { applyDocFields } from './applyDocFields.js'
+import type { AiFailureReason } from '../helpers/aiModel.js'
+import { aiFailureLabel } from '../dashboard-i18n.js'
 import { useDashboardT, useSeoLocale } from '../hooks/useSeoLocale.js'
 import { escapeHtml } from '../helpers/escapeHtml.js'
 import type { DashboardTranslations } from '../dashboard-i18n.js'
@@ -699,6 +702,8 @@ interface BulkPreviewRow {
   after: { metaTitle: string; metaDescription: string; focusKeyword: string }
   changed: boolean
   applied: boolean
+  method?: 'ai' | 'heuristic'
+  aiFailure?: AiFailureReason
   error?: string
 }
 
@@ -811,7 +816,15 @@ export function SeoView() {
   const [bulkOptimizing, setBulkOptimizing] = useState(false)
   const [bulkApplying, setBulkApplying] = useState(false)
   const [bulkApplied, setBulkApplied] = useState(false)
-  const [bulkPreview, setBulkPreview] = useState<{ results: BulkPreviewRow[]; capped: boolean; total: number } | null>(null)
+  // At least one write of the last action went to a draft: the listed values are unchanged.
+  const [savedAsDraft, setSavedAsDraft] = useState(false)
+  const [bulkPreview, setBulkPreview] = useState<{
+    results: BulkPreviewRow[]
+    /** Pages the AI gave no usable answer for. */
+    failed: BulkPreviewRow[]
+    capped: boolean
+    total: number
+  } | null>(null)
   const PAGE_SIZE = 50
 
   // mode: 'peek' reads the cache WITHOUT triggering a build (dashboard open — never auto-builds,
@@ -1063,23 +1076,25 @@ export function SeoView() {
   // B2: Bulk mark/unmark cornerstone
   const handleBulkCornerstone = useCallback(
     async (value: boolean) => {
+      let drafted = false
+      const failures: string[] = []
+      setSaveError(null)
+      setSavedAsDraft(false)
       for (const key of selectedIds) {
         const [collection, id] = key.split('::')
         try {
-          await fetch(`/api/${collection}/${id}`, {
-            method: 'PATCH',
-            headers: { 'Content-Type': 'application/json' },
-            credentials: 'include',
-            body: JSON.stringify({ isCornerstone: value }),
-          })
-        } catch {
-          /* skip */
+          const result = await applyDocFields(collection!, id!, { isCornerstone: value })
+          drafted ||= result.savedAsDraft
+        } catch (e) {
+          failures.push(`${key.replace('::', '/')} — ${e instanceof Error ? e.message : 'error'}`)
         }
       }
+      setSavedAsDraft(drafted)
+      if (failures.length > 0) setSaveError(`${t.seoView.errorSaving}: ${failures.join(' ; ')}`)
       setSelectedIds(new Set())
       fetchAudit()
     },
-    [selectedIds, fetchAudit],
+    [selectedIds, fetchAudit, t],
   )
 
   // Bulk AI meta optimization — DRY-RUN first: ask the server to propose meta for a set of pages
@@ -1099,8 +1114,13 @@ export function SeoView() {
       })
       if (res.ok) {
         const data = await res.json()
-        const changed = ((data.results || []) as BulkPreviewRow[]).filter((r) => r.changed && !r.error)
-        setBulkPreview({ results: changed, capped: !!data.capped, total: data.processed || 0 })
+        const rows = (data.results || []) as BulkPreviewRow[]
+        setBulkPreview({
+          results: rows.filter((r) => r.changed && !r.error),
+          failed: rows.filter((r) => r.aiFailure),
+          capped: !!data.capped,
+          total: data.processed || 0,
+        })
       }
     } catch {
       /* ignore */
@@ -1137,13 +1157,18 @@ export function SeoView() {
       metaDescription: r.after.metaDescription,
       focusKeyword: r.after.focusKeyword,
     }))
+    setSavedAsDraft(false)
     try {
-      await fetch('/api/seo-plugin/ai-optimize-bulk', {
+      const res = await fetch('/api/seo-plugin/ai-optimize-bulk', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
         body: JSON.stringify({ corrections, apply: true, limit: 100 }),
       })
+      if (res.ok) {
+        const data = (await res.json()) as { results?: Array<{ savedAsDraft?: boolean }> }
+        setSavedAsDraft(!!data.results?.some((r) => r.savedAsDraft))
+      }
     } catch {
       /* ignore */
     }
@@ -1197,14 +1222,18 @@ export function SeoView() {
     async (item: AuditItem, metaTitle: string, metaDescription: string) => {
       setSaving(true)
       setSaveError(null)
+      setSavedAsDraft(false)
+      // Only what was edited: the listed values are the published ones, and sending
+      // them back would overwrite the draft's.
+      const meta = {
+        ...(metaTitle !== (item.metaTitle || '') && { title: metaTitle }),
+        ...(metaDescription !== (item.metaDescription || '') && { description: metaDescription }),
+      }
       try {
-        const res = await fetch(`/api/${item.collection}/${item.id}`, {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          credentials: 'include',
-          body: JSON.stringify({ meta: { title: metaTitle, description: metaDescription } }),
-        })
-        if (!res.ok) throw new Error(`HTTP ${res.status}`)
+        if (Object.keys(meta).length > 0) {
+          const result = await applyDocFields(item.collection, item.id, { meta })
+          setSavedAsDraft(result.savedAsDraft)
+        }
         setExpandedId(null)
         fetchAudit()
       } catch (e) {
@@ -1629,6 +1658,17 @@ export function SeoView() {
       )}
 
       {/* Content Decay */}
+      {savedAsDraft && (
+        <div role="status" style={{ padding: '10px 14px', marginBottom: 12, borderRadius: 8, border: `1px solid ${V.orange}`, fontSize: 12, fontWeight: 600, color: V.text }}>
+          {t.seoView.savedAsDraftNote}
+        </div>
+      )}
+      {saveError && !expandedId && (
+        <div role="alert" style={{ padding: '10px 14px', marginBottom: 12, borderRadius: 8, border: `1px solid ${V.red}`, fontSize: 12, fontWeight: 600, color: V.red }}>
+          {saveError}
+        </div>
+      )}
+
       <ContentDecaySection items={items as AuditItem[]} />
 
       {/* Filters */}
@@ -2021,7 +2061,22 @@ export function SeoView() {
             </div>
 
             <div style={{ overflowY: 'auto', padding: '8px 20px', flex: 1 }}>
-              {bulkPreview.results.length === 0 && (
+              {bulkPreview.failed.length > 0 && (
+                <div role="alert" style={{ padding: '10px 0', borderBottom: `1px solid ${V.border}`, fontSize: 12, color: V.text }}>
+                  <div style={{ fontWeight: 700, color: V.red, marginBottom: 4 }}>{t.seoView.bulkAiFailed}</div>
+                  {bulkPreview.failed.map((r) => (
+                    <div key={`${r.collection}::${r.id}`}>
+                      {r.title || `${r.collection}/${r.id}`} — {aiFailureLabel(t, r.aiFailure!)}
+                    </div>
+                  ))}
+                </div>
+              )}
+              {bulkPreview.results.some((r) => r.method === 'heuristic') && (
+                <div style={{ padding: '10px 0', fontSize: 12, fontStyle: 'italic', color: V.textSecondary }}>
+                  {t.seoView.bulkHeuristicNote}
+                </div>
+              )}
+              {bulkPreview.results.length === 0 && bulkPreview.failed.length === 0 && (
                 <div style={{ padding: 24, textAlign: 'center', color: V.textSecondary, fontSize: 14 }}>
                   {t.seoView.bulkNoChanges}
                 </div>

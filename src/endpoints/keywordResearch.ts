@@ -152,7 +152,7 @@ function extractDocText(doc: any): string {
 export function createKeywordResearchHandler(targetCollections: string[], globals: string[] = []): PayloadHandler {
   return async (req) => {
     try {
-      if (!isSeoPanelUser(req)) {
+      if (!(await isSeoPanelUser(req))) {
         return Response.json({ error: 'Unauthorized' }, { status: 401 })
       }
 
@@ -160,271 +160,279 @@ export function createKeywordResearchHandler(targetCollections: string[], global
       // Cache-busting forces the full site-wide recomputation this endpoint caches,
       // so it is reserved to SEO admins — the same gate as /audit?nocache=1. A panel
       // user without the role silently gets the cached result instead of a 403.
-      const noCache = url.searchParams.get('nocache') === '1' && isSeoAdminRequest(req)
+      const noCache = url.searchParams.get('nocache') === '1' && (await isSeoAdminRequest(req))
       // Locale-scoped: content differs per locale, so cache must not collide across locales.
       const reqLocale = safeCacheLocale(req)
       const CACHE_KEY = reqLocale ? `keyword-research:${reqLocale}` : 'keyword-research'
-      const cached = noCache ? null : seoCache.get<any>(CACHE_KEY)
-      if (cached) {
-        return Response.json({ ...cached, cached: true })
-      }
+      // One computation for simultaneous callers, then served from the cache.
+      let built = false
+      const result = await seoCache.getOrBuild(
+        CACHE_KEY,
+        async () => {
+          built = true
 
-      // 1. Fetch all documents from target collections
-      const allDocs: DocData[] = []
+          // 1. Fetch all documents from target collections
+          const allDocs: DocData[] = []
 
-      const allFetched = await fetchAllDocs(req.payload, {
-        collections: targetCollections,
-        globals,
-        depth: 1,
-      })
+          const allFetched = await fetchAllDocs(req.payload, {
+            collections: targetCollections,
+            globals,
+            depth: 1,
+            // A failed read must not be cached as an empty site.
+            strict: true,
+          })
 
-      let kProcessed = 0
-      for (const { doc, sourceType, sourceSlug } of allFetched) {
-        // Yield periodically — Lexical extraction over many docs is CPU-heavy.
-        if (kProcessed > 0 && kProcessed % 50 === 0) await new Promise<void>((resolve) => setImmediate(resolve))
-        kProcessed++
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const d = doc as any
-        const fullText = extractDocText(d)
-        allDocs.push({
-          id: sourceType === 'global' ? sourceSlug : d.id,
-          title: d.title || '(sans titre)',
-          slug: d.slug || '',
-          collection: sourceType === 'global' ? `global:${sourceSlug}` : sourceSlug,
-          focusKeyword: d.focusKeyword || '',
-          fullText,
-          wordCount: countWords(fullText),
-        })
-      }
-
-      if (allDocs.length === 0) {
-        return Response.json({
-          suggestions: [],
-          stats: { totalKeywordsAnalyzed: 0, uniqueTerms: 0, suggestionsCount: 0 },
-        })
-      }
-
-      // 2. Build term frequency maps
-      const totalDocCount = allDocs.length
-
-      // Per-document term frequency
-      const docTermFreqs: Map<string, number>[] = []
-      // Document frequency: how many docs contain each term
-      const docFrequency = new Map<string, number>()
-      // Global term frequency
-      const globalTermFreq = new Map<string, number>()
-      // Track which docs mention each term
-      const termDocIndices = new Map<string, Set<number>>()
-
-      for (let i = 0; i < allDocs.length; i++) {
-        if (i > 0 && i % 50 === 0) await new Promise<void>((resolve) => setImmediate(resolve))
-        const doc = allDocs[i]
-        const tokens = tokenize(doc.fullText)
-        const termFreq = new Map<string, number>()
-        const seenTerms = new Set<string>()
-
-        for (const token of tokens) {
-          termFreq.set(token, (termFreq.get(token) || 0) + 1)
-          globalTermFreq.set(token, (globalTermFreq.get(token) || 0) + 1)
-
-          if (!seenTerms.has(token)) {
-            seenTerms.add(token)
-            docFrequency.set(token, (docFrequency.get(token) || 0) + 1)
-            if (!termDocIndices.has(token)) termDocIndices.set(token, new Set())
-            termDocIndices.get(token)!.add(i)
+          let kProcessed = 0
+          for (const { doc, sourceType, sourceSlug } of allFetched) {
+            // Yield periodically — Lexical extraction over many docs is CPU-heavy.
+            if (kProcessed > 0 && kProcessed % 50 === 0) await new Promise<void>((resolve) => setImmediate(resolve))
+            kProcessed++
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            const d = doc as any
+            const fullText = extractDocText(d)
+            allDocs.push({
+              id: sourceType === 'global' ? sourceSlug : d.id,
+              title: d.title || '(sans titre)',
+              slug: d.slug || '',
+              collection: sourceType === 'global' ? `global:${sourceSlug}` : sourceSlug,
+              focusKeyword: d.focusKeyword || '',
+              fullText,
+              wordCount: countWords(fullText),
+            })
           }
-        }
 
-        docTermFreqs.push(termFreq)
-      }
-
-      // 3. Extract n-grams across all documents
-      const ngramFreq = new Map<string, number>()
-      const ngramDocIndices = new Map<string, Set<number>>()
-
-      for (let i = 0; i < allDocs.length; i++) {
-        if (i > 0 && i % 50 === 0) await new Promise<void>((resolve) => setImmediate(resolve))
-        const ngrams = extractNgrams(allDocs[i].fullText)
-        const seen = new Set<string>()
-
-        for (const ng of ngrams) {
-          ngramFreq.set(ng, (ngramFreq.get(ng) || 0) + 1)
-          if (!seen.has(ng)) {
-            seen.add(ng)
-            if (!ngramDocIndices.has(ng)) ngramDocIndices.set(ng, new Set())
-            ngramDocIndices.get(ng)!.add(i)
+          if (allDocs.length === 0) {
+            return {
+              suggestions: [],
+              stats: { totalKeywordsAnalyzed: 0, uniqueTerms: 0, suggestionsCount: 0 },
+            }
           }
-        }
-      }
 
-      // 4. Collect all existing focusKeywords
-      const existingKeywords = new Map<string, string[]>() // normalized keyword -> page titles
-      for (const doc of allDocs) {
-        if (doc.focusKeyword) {
-          const normalized = normalizeForComparison(doc.focusKeyword)
-          if (!existingKeywords.has(normalized)) existingKeywords.set(normalized, [])
-          existingKeywords.get(normalized)!.push(doc.title)
-        }
-      }
+          // 2. Build term frequency maps
+          const totalDocCount = allDocs.length
 
-      // 5. Build suggestions
-      const suggestions: Suggestion[] = []
-      const addedKeywords = new Set<string>()
+          // Per-document term frequency
+          const docTermFreqs: Map<string, number>[] = []
+          // Document frequency: how many docs contain each term
+          const docFrequency = new Map<string, number>()
+          // Global term frequency
+          const globalTermFreq = new Map<string, number>()
+          // Track which docs mention each term
+          const termDocIndices = new Map<string, Set<number>>()
 
-      // --- 5a. "unused" — terms frequent in content but not used as focusKeyword
-      const sortedTerms = Array.from(globalTermFreq.entries())
-        .filter(([, freq]) => freq >= 3) // appears at least 3 times
-        .sort((a, b) => b[1] - a[1])
+          for (let i = 0; i < allDocs.length; i++) {
+            if (i > 0 && i % 50 === 0) await new Promise<void>((resolve) => setImmediate(resolve))
+            const doc = allDocs[i]
+            const tokens = tokenize(doc.fullText)
+            const termFreq = new Map<string, number>()
+            const seenTerms = new Set<string>()
 
-      for (const [term, freq] of sortedTerms) {
-        if (addedKeywords.has(term)) continue
-        if (existingKeywords.has(term)) continue
-        if (term.length < 4) continue // skip very short terms
+            for (const token of tokens) {
+              termFreq.set(token, (termFreq.get(token) || 0) + 1)
+              globalTermFreq.set(token, (globalTermFreq.get(token) || 0) + 1)
 
-        const df = docFrequency.get(term) || 1
-        // TF-IDF-like score: high frequency but not in every doc
-        const idf = Math.log(totalDocCount / df)
-        const tfidfScore = Math.min(100, Math.round((freq * idf) * 2))
+              if (!seenTerms.has(token)) {
+                seenTerms.add(token)
+                docFrequency.set(token, (docFrequency.get(token) || 0) + 1)
+                if (!termDocIndices.has(token)) termDocIndices.set(token, new Set())
+                termDocIndices.get(token)!.add(i)
+              }
+            }
 
-        if (tfidfScore < 10) continue
+            docTermFreqs.push(termFreq)
+          }
 
-        // Find pages that could use this keyword (pages that mention it most)
-        const docIndices = termDocIndices.get(term) || new Set()
-        const suggestedFor = Array.from(docIndices)
-          .map((idx) => ({ idx, freq: docTermFreqs[idx].get(term) || 0 }))
-          .sort((a, b) => b.freq - a.freq)
-          .slice(0, 3)
-          .map((e) => allDocs[e.idx].title)
+          // 3. Extract n-grams across all documents
+          const ngramFreq = new Map<string, number>()
+          const ngramDocIndices = new Map<string, Set<number>>()
 
-        suggestions.push({
-          keyword: term,
-          type: 'unused',
-          score: tfidfScore,
-          frequency: df,
-          currentlyUsedBy: [],
-          suggestedFor,
-        })
-        addedKeywords.add(term)
+          for (let i = 0; i < allDocs.length; i++) {
+            if (i > 0 && i % 50 === 0) await new Promise<void>((resolve) => setImmediate(resolve))
+            const ngrams = extractNgrams(allDocs[i].fullText)
+            const seen = new Set<string>()
 
-        if (suggestions.filter((s) => s.type === 'unused').length >= 30) break
-      }
+            for (const ng of ngrams) {
+              ngramFreq.set(ng, (ngramFreq.get(ng) || 0) + 1)
+              if (!seen.has(ng)) {
+                seen.add(ng)
+                if (!ngramDocIndices.has(ng)) ngramDocIndices.set(ng, new Set())
+                ngramDocIndices.get(ng)!.add(i)
+              }
+            }
+          }
 
-      // --- 5b. "trending" — most frequent meaningful terms across the site
-      for (const [term, freq] of sortedTerms) {
-        if (addedKeywords.has(term)) continue
-        if (term.length < 4) continue
-        const df = docFrequency.get(term) || 0
-        if (df < 2) continue // must appear in at least 2 docs
+          // 4. Collect all existing focusKeywords
+          const existingKeywords = new Map<string, string[]>() // normalized keyword -> page titles
+          for (const doc of allDocs) {
+            if (doc.focusKeyword) {
+              const normalized = normalizeForComparison(doc.focusKeyword)
+              if (!existingKeywords.has(normalized)) existingKeywords.set(normalized, [])
+              existingKeywords.get(normalized)!.push(doc.title)
+            }
+          }
 
-        const usedBy = existingKeywords.get(term) || []
-        const docIndices = termDocIndices.get(term) || new Set()
-        const suggestedFor = usedBy.length === 0
-          ? Array.from(docIndices)
-            .slice(0, 3)
-            .map((idx) => allDocs[idx].title)
-          : []
+          // 5. Build suggestions
+          const suggestions: Suggestion[] = []
+          const addedKeywords = new Set<string>()
 
-        suggestions.push({
-          keyword: term,
-          type: 'trending',
-          score: Math.min(100, Math.round(freq * 1.5)),
-          frequency: df,
-          currentlyUsedBy: usedBy,
-          suggestedFor,
-        })
-        addedKeywords.add(term)
+          // --- 5a. "unused" — terms frequent in content but not used as focusKeyword
+          const sortedTerms = Array.from(globalTermFreq.entries())
+            .filter(([, freq]) => freq >= 3) // appears at least 3 times
+            .sort((a, b) => b[1] - a[1])
 
-        if (suggestions.filter((s) => s.type === 'trending').length >= 20) break
-      }
+          for (const [term, freq] of sortedTerms) {
+            if (addedKeywords.has(term)) continue
+            if (existingKeywords.has(term)) continue
+            if (term.length < 4) continue // skip very short terms
 
-      // --- 5c. "related" — terms similar to existing focusKeywords (shared stems)
-      const keywordStems = new Map<string, string>() // stem -> original keyword
-      for (const kw of existingKeywords.keys()) {
-        const stem = simpleStem(kw)
-        if (stem.length >= 3) {
-          keywordStems.set(stem, kw)
-        }
-      }
+            const df = docFrequency.get(term) || 1
+            // TF-IDF-like score: high frequency but not in every doc
+            const idf = Math.log(totalDocCount / df)
+            const tfidfScore = Math.min(100, Math.round((freq * idf) * 2))
 
-      for (const [term] of sortedTerms) {
-        if (addedKeywords.has(term)) continue
-        if (existingKeywords.has(term)) continue
-        if (term.length < 4) continue
+            if (tfidfScore < 10) continue
 
-        const termStem = simpleStem(term)
-        if (termStem.length < 3) continue
+            // Find pages that could use this keyword (pages that mention it most)
+            const docIndices = termDocIndices.get(term) || new Set()
+            const suggestedFor = Array.from(docIndices)
+              .map((idx) => ({ idx, freq: docTermFreqs[idx].get(term) || 0 }))
+              .sort((a, b) => b.freq - a.freq)
+              .slice(0, 3)
+              .map((e) => allDocs[e.idx].title)
 
-        const matchedKw = keywordStems.get(termStem)
-        if (!matchedKw) continue
+            suggestions.push({
+              keyword: term,
+              type: 'unused',
+              score: tfidfScore,
+              frequency: df,
+              currentlyUsedBy: [],
+              suggestedFor,
+            })
+            addedKeywords.add(term)
 
-        const df = docFrequency.get(term) || 1
-        const usedBy = existingKeywords.get(matchedKw) || []
+            if (suggestions.filter((s) => s.type === 'unused').length >= 30) break
+          }
 
-        const docIndices = termDocIndices.get(term) || new Set()
-        const suggestedFor = Array.from(docIndices)
-          .slice(0, 3)
-          .map((idx) => allDocs[idx].title)
+          // --- 5b. "trending" — most frequent meaningful terms across the site
+          for (const [term, freq] of sortedTerms) {
+            if (addedKeywords.has(term)) continue
+            if (term.length < 4) continue
+            const df = docFrequency.get(term) || 0
+            if (df < 2) continue // must appear in at least 2 docs
 
-        suggestions.push({
-          keyword: term,
-          type: 'related',
-          score: Math.min(80, Math.round(df * 10)),
-          frequency: df,
-          currentlyUsedBy: usedBy,
-          suggestedFor,
-        })
-        addedKeywords.add(term)
+            const usedBy = existingKeywords.get(term) || []
+            const docIndices = termDocIndices.get(term) || new Set()
+            const suggestedFor = usedBy.length === 0
+              ? Array.from(docIndices)
+                .slice(0, 3)
+                .map((idx) => allDocs[idx].title)
+              : []
 
-        if (suggestions.filter((s) => s.type === 'related').length >= 20) break
-      }
+            suggestions.push({
+              keyword: term,
+              type: 'trending',
+              score: Math.min(100, Math.round(freq * 1.5)),
+              frequency: df,
+              currentlyUsedBy: usedBy,
+              suggestedFor,
+            })
+            addedKeywords.add(term)
 
-      // --- 5d. "long-tail" — multi-word phrases from n-grams
-      const sortedNgrams = Array.from(ngramFreq.entries())
-        .filter(([, freq]) => freq >= 2)
-        .sort((a, b) => b[1] - a[1])
+            if (suggestions.filter((s) => s.type === 'trending').length >= 20) break
+          }
 
-      for (const [ngram, freq] of sortedNgrams) {
-        if (addedKeywords.has(ngram)) continue
-        if (existingKeywords.has(ngram)) continue
+          // --- 5c. "related" — terms similar to existing focusKeywords (shared stems)
+          const keywordStems = new Map<string, string>() // stem -> original keyword
+          for (const kw of existingKeywords.keys()) {
+            const stem = simpleStem(kw)
+            if (stem.length >= 3) {
+              keywordStems.set(stem, kw)
+            }
+          }
 
-        const ngramDocs = ngramDocIndices.get(ngram) || new Set()
-        const df = ngramDocs.size
+          for (const [term] of sortedTerms) {
+            if (addedKeywords.has(term)) continue
+            if (existingKeywords.has(term)) continue
+            if (term.length < 4) continue
 
-        // Score based on frequency and doc spread
-        const score = Math.min(100, Math.round(freq * 3 + df * 5))
-        if (score < 10) continue
+            const termStem = simpleStem(term)
+            if (termStem.length < 3) continue
 
-        const usedBy = existingKeywords.get(ngram) || []
-        const suggestedFor = Array.from(ngramDocs)
-          .slice(0, 3)
-          .map((idx) => allDocs[idx].title)
+            const matchedKw = keywordStems.get(termStem)
+            if (!matchedKw) continue
 
-        suggestions.push({
-          keyword: ngram,
-          type: 'long-tail',
-          score,
-          frequency: df,
-          currentlyUsedBy: usedBy,
-          suggestedFor,
-        })
-        addedKeywords.add(ngram)
+            const df = docFrequency.get(term) || 1
+            const usedBy = existingKeywords.get(matchedKw) || []
 
-        if (suggestions.filter((s) => s.type === 'long-tail').length >= 30) break
-      }
+            const docIndices = termDocIndices.get(term) || new Set()
+            const suggestedFor = Array.from(docIndices)
+              .slice(0, 3)
+              .map((idx) => allDocs[idx].title)
 
-      // Sort all suggestions by score descending
-      suggestions.sort((a, b) => b.score - a.score)
+            suggestions.push({
+              keyword: term,
+              type: 'related',
+              score: Math.min(80, Math.round(df * 10)),
+              frequency: df,
+              currentlyUsedBy: usedBy,
+              suggestedFor,
+            })
+            addedKeywords.add(term)
 
-      const responseData = {
-        suggestions,
-        stats: {
-          totalKeywordsAnalyzed: existingKeywords.size,
-          uniqueTerms: globalTermFreq.size,
-          suggestionsCount: suggestions.length,
+            if (suggestions.filter((s) => s.type === 'related').length >= 20) break
+          }
+
+          // --- 5d. "long-tail" — multi-word phrases from n-grams
+          const sortedNgrams = Array.from(ngramFreq.entries())
+            .filter(([, freq]) => freq >= 2)
+            .sort((a, b) => b[1] - a[1])
+
+          for (const [ngram, freq] of sortedNgrams) {
+            if (addedKeywords.has(ngram)) continue
+            if (existingKeywords.has(ngram)) continue
+
+            const ngramDocs = ngramDocIndices.get(ngram) || new Set()
+            const df = ngramDocs.size
+
+            // Score based on frequency and doc spread
+            const score = Math.min(100, Math.round(freq * 3 + df * 5))
+            if (score < 10) continue
+
+            const usedBy = existingKeywords.get(ngram) || []
+            const suggestedFor = Array.from(ngramDocs)
+              .slice(0, 3)
+              .map((idx) => allDocs[idx].title)
+
+            suggestions.push({
+              keyword: ngram,
+              type: 'long-tail',
+              score,
+              frequency: df,
+              currentlyUsedBy: usedBy,
+              suggestedFor,
+            })
+            addedKeywords.add(ngram)
+
+            if (suggestions.filter((s) => s.type === 'long-tail').length >= 30) break
+          }
+
+          // Sort all suggestions by score descending
+          suggestions.sort((a, b) => b.score - a.score)
+
+          const responseData = {
+            suggestions,
+            stats: {
+              totalKeywordsAnalyzed: existingKeywords.size,
+              uniqueTerms: globalTermFreq.size,
+              suggestionsCount: suggestions.length,
+            },
+          }
+
+          return responseData
         },
-      }
-      seoCache.set(CACHE_KEY, responseData)
-      return Response.json({ ...responseData, cached: false })
+        noCache,
+      )
+      return Response.json({ ...result, cached: !built })
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Internal server error'
       req.payload.logger.error(`[seo] keyword-research error: ${message}`)

@@ -1,7 +1,7 @@
 'use client'
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useAllFormFields } from '@payloadcms/ui'
+import { useAllFormFields, useDocumentInfo } from '@payloadcms/ui'
 import {
   analyzeSeo,
   extractTextFromLexical,
@@ -11,6 +11,9 @@ import {
   type RuleGroup,
 } from '../index.js'
 import { SeoSocialPreview } from './SeoSocialPreview.js'
+import { useAnalysisConfig } from '../hooks/useAnalysisConfig.js'
+import type { AiFailureReason } from '../helpers/aiModel.js'
+import { aiFailureLabel } from '../dashboard-i18n.js'
 import { useDashboardT, useSeoAnalysisLocale, type SeoAnalysisLocaleOptions } from '../hooks/useSeoLocale.js'
 import { type DashboardTranslations } from '../dashboard-i18n.js'
 import { withSeoErrorBoundary } from './withSeoErrorBoundary.js'
@@ -694,6 +697,9 @@ const SeoAnalyzerInner: React.FC<SeoAnalyzerFieldProps> = ({ field }) => {
   const analysisLocale = useSeoAnalysisLocale(field?.admin?.custom)
   const t = useDashboardT()
   const [formFields, dispatchFields] = useAllFormFields()
+  const { collectionSlug, globalSlug, id } = useDocumentInfo()
+  // Disabled rules, weights and thresholds: the ones the dashboard scores with.
+  const { config: analysisConfig, previewUrl, loaded: configLoaded } = useAnalysisConfig()
   const initialScoreRef = useRef<number | null>(null)
   const [suggestionsOpen, setSuggestionsOpen] = useState(true)
   const [cannibalizationExpanded, setCannibalizationExpanded] = useState(false)
@@ -706,6 +712,7 @@ const SeoAnalyzerInner: React.FC<SeoAnalyzerFieldProps> = ({ field }) => {
   const [aiOptimizing, setAiOptimizing] = useState(false)
   const [aiOptimizeResult, setAiOptimizeResult] = useState<{
     method: 'ai' | 'heuristic'
+    aiFailure?: AiFailureReason
     model?: string
     current: { metaTitle: string; metaDescription: string; focusKeyword: string }
     suggestions: { metaTitle: string; metaDescription: string; focusKeyword: string; rationale: string[] }
@@ -726,7 +733,8 @@ const SeoAnalyzerInner: React.FC<SeoAnalyzerFieldProps> = ({ field }) => {
   // Extract focusKeyword, cornerstone flag and document ID
   const focusKeyword = getFieldValue('focusKeyword') as string | undefined
   const isCornerstone = getFieldValue('isCornerstone') as boolean | undefined
-  const documentId = getFieldValue('id') as string | undefined
+  // The admin's form state carries no `id`: only the document context knows it.
+  const documentId = id != null ? String(id) : undefined
   const updatedAt = getFieldValue('updatedAt') as string | undefined
   const contentLastReviewed = getFieldValue('contentLastReviewed') as string | undefined
 
@@ -780,8 +788,9 @@ const SeoAnalyzerInner: React.FC<SeoAnalyzerFieldProps> = ({ field }) => {
     // Post content (Lexical richText)
     const content = getFieldValue('content')
 
-    // Detect if we're editing a post (content field present means post)
-    const isPost = !!content
+    // Same rule as the server (buildSeoInputFromDoc): the collection says what a
+    // post is, whatever field holds the body.
+    const isPost = collectionSlug === 'posts'
 
     // heroTitle: for posts = document title (rendered as <h1> by PostHero)
     // for pages = not needed for H1 counting (allHeadings handles it)
@@ -940,20 +949,13 @@ const SeoAnalyzerInner: React.FC<SeoAnalyzerFieldProps> = ({ field }) => {
         isCornerstone: !!isCornerstone,
         updatedAt: updatedAt || undefined,
         contentLastReviewed: contentLastReviewed || undefined,
+        isGlobal: !!globalSlug,
       },
-      { locale: analysisLocale },
+      { ...analysisConfig, locale: analysisLocale },
     )
 
-    // Compute word count from the content check (reuse the check message or compute separately)
-    let wc = 0
-    const wcCheck = result.checks.find((c) => c.id === 'content-wordcount')
-    if (wcCheck) {
-      const match = wcCheck.message.match(/(\d+)\s*(?:mots|words)/)
-      if (match) wc = parseInt(match[1], 10)
-    }
-
-    return { analysis: result, wordCount: wc }
-  }, [formFields, focusKeyword, focusKeywords, isCornerstone, updatedAt, contentLastReviewed, getFieldValue, analysisLocale])
+    return { analysis: result, wordCount: result.wordCount ?? 0 }
+  }, [formFields, focusKeyword, focusKeywords, isCornerstone, updatedAt, contentLastReviewed, getFieldValue, analysisLocale, analysisConfig, collectionSlug, globalSlug])
 
   // Social preview data — extracted from form state
   const socialPreviewData = useMemo(() => {
@@ -968,14 +970,14 @@ const SeoAnalyzerInner: React.FC<SeoAnalyzerFieldProps> = ({ field }) => {
       imageUrl = (metaImage as { url?: string }).url || undefined
     }
 
-    // Detect hostname from window
-    let hostname = 'example.com'
-    if (typeof window !== 'undefined') {
+    // The configured site, else wherever the admin is served from
+    let hostname = previewUrl.replace(/^https?:\/\//, '') || 'example.com'
+    if (!previewUrl && typeof window !== 'undefined') {
       hostname = window.location.hostname
     }
 
     return { metaTitle, metaDescription, imageUrl, hostname, slug }
-  }, [formFields, getFieldValue])
+  }, [formFields, getFieldValue, previewUrl])
 
   // Internal linking — extract text content for suggestions
   const textContentForLinks = useMemo(() => {
@@ -1030,10 +1032,11 @@ const SeoAnalyzerInner: React.FC<SeoAnalyzerFieldProps> = ({ field }) => {
 
   // Feature 1: Capture initial score on first valid analysis
   useEffect(() => {
-    if (initialScoreRef.current === null && analysis.checks.length > 0) {
+    // The reference score is the first one computed with the server's configuration.
+    if (configLoaded && initialScoreRef.current === null && analysis.checks.length > 0) {
       initialScoreRef.current = analysis.score
     }
-  }, [analysis.score, analysis.checks.length])
+  }, [analysis.score, analysis.checks.length, configLoaded])
 
   const scoreDelta = initialScoreRef.current !== null ? analysis.score - initialScoreRef.current : null
 
@@ -1567,10 +1570,16 @@ const SeoAnalyzerInner: React.FC<SeoAnalyzerFieldProps> = ({ field }) => {
               backgroundColor: C.surfaceBg,
             }}
           >
-            {aiOptimizeResult.method === 'heuristic' && (
-              <div style={{ fontSize: 10, color: C.textSecondary, marginBottom: 8, fontStyle: 'italic' }}>
-                {t.seoAnalyzer.heuristicNote}
+            {aiOptimizeResult.aiFailure ? (
+              <div role="alert" style={{ fontSize: 11, fontWeight: 700, color: C.red, marginBottom: 8 }}>
+                {aiFailureLabel(t, aiOptimizeResult.aiFailure)} — {t.seoAnalyzer.heuristicFallbackNote}
               </div>
+            ) : (
+              aiOptimizeResult.method === 'heuristic' && (
+                <div style={{ fontSize: 10, color: C.textSecondary, marginBottom: 8, fontStyle: 'italic' }}>
+                  {t.seoAnalyzer.heuristicNote}
+                </div>
+              )
             )}
 
             {/* Title: current → suggested */}
@@ -1904,6 +1913,7 @@ const SeoAnalyzerInner: React.FC<SeoAnalyzerFieldProps> = ({ field }) => {
 
       {/* Social Preview */}
       <SeoSocialPreview
+        thresholds={analysisConfig.thresholds}
         metaTitle={socialPreviewData.metaTitle}
         metaDescription={socialPreviewData.metaDescription}
         imageUrl={socialPreviewData.imageUrl}

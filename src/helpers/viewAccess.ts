@@ -22,14 +22,17 @@ import { isSeoPanelUser } from './isAdmin.js'
 
 /** Join the admin root with a sub-route without ever producing `//…` (a protocol-relative URL). */
 function adminPath(root: string, sub: string): string {
-  const base = root.replace(/\/+$/, '')
+  // A loop, not a regular expression: `/\/+$/` backtracks on long runs of slashes.
+  let end = root.length
+  while (end > 0 && root[end - 1] === '/') end--
+  const base = root.slice(0, end)
   const path = sub.startsWith('/') ? sub : `/${sub}`
   const joined = `${base}${path}`
   return joined.startsWith('//') ? path : joined
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function seoViewRedirectTarget(initPageResult: any): string | null {
+export async function seoViewRedirectTarget(initPageResult: any): Promise<string | null> {
   const req = initPageResult?.req
   const config = req?.payload?.config
   const root = typeof config?.routes?.admin === 'string' ? config.routes.admin : '/admin'
@@ -40,6 +43,6 @@ export function seoViewRedirectTarget(initPageResult: any): string | null {
   // Anonymous → log in. Authenticated somewhere else → unauthorized, which is what
   // Payload's own `handleAuthRedirect` does for a user without admin access.
   if (!req?.user) return adminPath(root, login)
-  if (!isSeoPanelUser(req)) return adminPath(root, unauthorized)
+  if (!(await isSeoPanelUser(req))) return adminPath(root, unauthorized)
   return null
 }

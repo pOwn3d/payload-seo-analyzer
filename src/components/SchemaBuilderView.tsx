@@ -3,6 +3,7 @@
 import React, { useState, useCallback, useMemo, useId } from 'react'
 import { useDashboardT } from '../hooks/useSeoLocale.js'
 import type { DashboardTranslations } from '../dashboard-i18n.js'
+import { serializeJsonLd } from '../helpers/serializeJsonLd.js'
 
 // ---------------------------------------------------------------------------
 // Design tokens — uses Payload CSS variables for theme compatibility
@@ -646,8 +647,8 @@ export function SchemaBuilderView() {
   const jsonLd = useMemo(() => buildJsonLd(selectedType, values), [selectedType, values])
   const jsonString = useMemo(() => JSON.stringify(jsonLd, null, 2), [jsonLd])
   const scriptTag = useMemo(
-    () => `<script type="application/ld+json">\n${jsonString}\n</script>`,
-    [jsonString],
+    () => `<script type="application/ld+json">\n${serializeJsonLd(jsonLd, 2)}\n</script>`,
+    [jsonLd],
   )
 
   // Copy helpers

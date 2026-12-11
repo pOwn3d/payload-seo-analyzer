@@ -24,9 +24,9 @@ describe('AI model', () => {
     else process.env.SEO_AI_MODEL = saved
   })
 
-  it('defaults to Sonnet 4.6, and SEO_AI_MODEL overrides it', () => {
+  it('defaults to Sonnet 5.5, and SEO_AI_MODEL overrides it', () => {
     delete process.env.SEO_AI_MODEL
-    expect(aiModel()).toBe('claude-sonnet-4-6')
+    expect(aiModel()).toBe('claude-sonnet-5-5')
     process.env.SEO_AI_MODEL = 'claude-opus-4-8'
     expect(aiModel()).toBe('claude-opus-4-8')
   })

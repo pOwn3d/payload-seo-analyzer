@@ -35,6 +35,7 @@ import {
   isGscAdminRequest,
   type GscRow,
 } from '../helpers/gscClient.js'
+import { readAccessOpts } from '../helpers/readAccess.js'
 import { expectedCtrForPosition } from './ctrOpportunities.js'
 import { extractDocContent } from '../helpers/extractDocContent.js'
 import { normalizeForComparison, countWords } from '../helpers.js'
@@ -485,7 +486,7 @@ export function createContentGradeHandler(
   return async (req) => {
     try {
       // GSC data is admin-sensitive — gate like the other Search Console endpoints.
-      if (!isGscAdminRequest(req)) return Response.json({ error: 'Forbidden' }, { status: 403 })
+      if (!(await isGscAdminRequest(req))) return Response.json({ error: 'Forbidden' }, { status: 403 })
 
       const url = new URL(req.url as string)
       const collection = url.searchParams.get('collection') || ''
@@ -521,7 +522,7 @@ export function createContentGradeHandler(
           collection,
           id,
           depth: 1,
-          overrideAccess: true,
+          ...readAccessOpts(req),
           ...(localeParam ? { locale: localeParam } : {}),
         })) as Record<string, unknown>
       } catch {

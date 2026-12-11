@@ -2,6 +2,7 @@
 
 import React, { useState, useMemo } from 'react'
 import { useDashboardT } from '../hooks/useSeoLocale.js'
+import { applyDocFields } from './applyDocFields.js'
 
 // Design tokens — uses Payload CSS variables for theme compatibility
 const V = {
@@ -30,6 +31,8 @@ export function ContentDecaySection({ items }: { items: AuditItem[] }) {
   const t = useDashboardT()
   const [open, setOpen] = useState(false)
   const [markingReviewed, setMarkingReviewed] = useState<string | null>(null)
+  const [savedAsDraft, setSavedAsDraft] = useState(false)
+  const [error, setError] = useState<string | null>(null)
   const [reviewedKeys, setReviewedKeys] = useState<Set<string>>(new Set())
 
   const decayData = useMemo(() => {
@@ -72,19 +75,14 @@ export function ContentDecaySection({ items }: { items: AuditItem[] }) {
   const handleMarkReviewed = async (item: AuditItem) => {
     const key = `${item.collection}-${item.id}`
     setMarkingReviewed(key)
+    setError(null)
     try {
       const today = new Date().toISOString().split('T')[0]
-      const res = await fetch(`/api/${item.collection}/${item.id}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify({ contentLastReviewed: today }),
-      })
-      if (res.ok) {
-        setReviewedKeys((prev) => new Set(prev).add(key))
-      }
-    } catch {
-      /* ignore */
+      const result = await applyDocFields(item.collection, item.id, { contentLastReviewed: today })
+      if (result.savedAsDraft) setSavedAsDraft(true)
+      setReviewedKeys((prev) => new Set(prev).add(key))
+    } catch (e) {
+      setError(`${t.seoView.errorSaving}: ${e instanceof Error ? e.message : 'error'}`)
     }
     setMarkingReviewed(null)
   }
@@ -143,6 +141,16 @@ export function ContentDecaySection({ items }: { items: AuditItem[] }) {
             backgroundColor: 'rgba(245,158,11,0.02)',
           }}
         >
+          {savedAsDraft && (
+            <p role="status" style={{ fontSize: 12, fontWeight: 600, color: V.text, margin: '0 0 12px' }}>
+              {t.seoView.savedAsDraftNote}
+            </p>
+          )}
+          {error && (
+            <p role="alert" style={{ fontSize: 12, fontWeight: 600, color: V.red, margin: '0 0 12px' }}>
+              {error}
+            </p>
+          )}
           <p
             style={{
               fontSize: 12,

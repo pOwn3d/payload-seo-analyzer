@@ -10,7 +10,7 @@ import { createSeoRankHistoryCollection } from '../collections/SeoRankHistory.js
 import { createAiAltTextHandler } from '../endpoints/aiAltText.js'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-const call = (fn: Access | undefined, user: any) => Boolean(fn?.({ req: { user } } as any))
+const call = async (fn: Access | undefined, user: any) => Boolean(await fn?.({ req: { user } } as any))
 
 const collections = [
   ['seo-settings', createSeoSettingsCollection()],
@@ -32,8 +32,8 @@ const allCollections = [
 
 /** A request from a user authenticated on ANOTHER auth collection. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-const callAs = (fn: Access | undefined, user: any, adminCollection = 'users') =>
-  Boolean(fn?.({ req: { user, payload: { config: { admin: { user: adminCollection } } } } } as any))
+const callAs = async (fn: Access | undefined, user: any, adminCollection = 'users') =>
+  Boolean(await fn?.({ req: { user, payload: { config: { admin: { user: adminCollection } } } } } as any))
 
 // Regression: create/update/delete used to be `!!req.user`, so an editor could
 // bypass the admin-gated endpoints through the REST collection API — writing
@@ -42,26 +42,26 @@ describe.each(collections)('%s access', (_slug, collection) => {
   const editor = { id: 2, role: 'editor' }
   const admin = { id: 1, role: 'admin' }
 
-  it('keeps read open to any authenticated user', () => {
-    expect(call(collection.access?.read, editor)).toBe(true)
+  it('keeps read open to any authenticated user', async () => {
+    expect(await call(collection.access?.read, editor)).toBe(true)
   })
 
-  it('denies read to anonymous callers', () => {
-    expect(call(collection.access?.read, null)).toBe(false)
+  it('denies read to anonymous callers', async () => {
+    expect(await call(collection.access?.read, null)).toBe(false)
   })
 
-  it.each(['create', 'update', 'delete'] as const)('denies %s to a non-admin', (op) => {
-    expect(call(collection.access?.[op], editor)).toBe(false)
+  it.each(['create', 'update', 'delete'] as const)('denies %s to a non-admin', async (op) => {
+    expect(await call(collection.access?.[op], editor)).toBe(false)
   })
 
-  it.each(['create', 'update', 'delete'] as const)('allows %s for an admin', (op) => {
-    expect(call(collection.access?.[op], admin)).toBe(true)
+  it.each(['create', 'update', 'delete'] as const)('allows %s for an admin', async (op) => {
+    expect(await call(collection.access?.[op], admin)).toBe(true)
   })
 
   it.each(['create', 'update', 'delete'] as const)(
     'still allows %s on a role-less setup (documented fail-open)',
-    (op) => {
-      expect(call(collection.access?.[op], { id: 3 })).toBe(true)
+    async (op) => {
+      expect(await call(collection.access?.[op], { id: 3 })).toBe(true)
     },
   )
 })
@@ -116,18 +116,18 @@ describe.each(allCollections)('%s — foreign auth collection', (_slug, collecti
 
   it.each(['read', 'create', 'update', 'delete'] as const)(
     'denies %s to a customer, even role-less',
-    (op) => {
-      expect(callAs(collection.access?.[op], customer)).toBe(false)
+    async (op) => {
+      expect(await callAs(collection.access?.[op], customer)).toBe(false)
     },
   )
 
-  it('denies write to a customer who carries role: admin on their own collection', () => {
-    expect(callAs(collection.access?.create, { ...customer, role: 'admin' })).toBe(false)
+  it('denies write to a customer who carries role: admin on their own collection', async () => {
+    expect(await callAs(collection.access?.create, { ...customer, role: 'admin' })).toBe(false)
   })
 
-  it('still allows the admin-panel user', () => {
-    expect(callAs(collection.access?.read, { id: 1, collection: 'users' })).toBe(true)
-    expect(callAs(collection.access?.create, { id: 1, collection: 'users', role: 'admin' })).toBe(true)
+  it('still allows the admin-panel user', async () => {
+    expect(await callAs(collection.access?.read, { id: 1, collection: 'users' })).toBe(true)
+    expect(await callAs(collection.access?.create, { id: 1, collection: 'users', role: 'admin' })).toBe(true)
   })
 })
 
@@ -138,21 +138,21 @@ describe('seo-score-history / seo-rank-history write policy', () => {
   const rankHistory = createSeoRankHistoryCollection()
   const editor = { id: 2, role: 'editor' }
 
-  it('denies create to a non-admin on seo-score-history', () => {
-    expect(call(scoreHistory.access?.create, editor)).toBe(false)
+  it('denies create to a non-admin on seo-score-history', async () => {
+    expect(await call(scoreHistory.access?.create, editor)).toBe(false)
   })
 
-  it('keeps create working for an admin and on a role-less setup', () => {
-    expect(call(scoreHistory.access?.create, { id: 1, role: 'admin' })).toBe(true)
-    expect(call(scoreHistory.access?.create, { id: 3 })).toBe(true)
+  it('keeps create working for an admin and on a role-less setup', async () => {
+    expect(await call(scoreHistory.access?.create, { id: 1, role: 'admin' })).toBe(true)
+    expect(await call(scoreHistory.access?.create, { id: 3 })).toBe(true)
   })
 
-  it('keeps the stricter update/delete policy of both collections', () => {
+  it('keeps the stricter update/delete policy of both collections', async () => {
     for (const op of ['update', 'delete'] as const) {
-      expect(call(scoreHistory.access?.[op], editor)).toBe(false)
-      expect(call(rankHistory.access?.[op], editor)).toBe(false)
-      expect(call(scoreHistory.access?.[op], { id: 1, role: 'admin' })).toBe(true)
-      expect(call(rankHistory.access?.[op], { id: 1, role: 'admin' })).toBe(true)
+      expect(await call(scoreHistory.access?.[op], editor)).toBe(false)
+      expect(await call(rankHistory.access?.[op], editor)).toBe(false)
+      expect(await call(scoreHistory.access?.[op], { id: 1, role: 'admin' })).toBe(true)
+      expect(await call(rankHistory.access?.[op], { id: 1, role: 'admin' })).toBe(true)
     }
   })
 })
